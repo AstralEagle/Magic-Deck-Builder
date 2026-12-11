@@ -1,0 +1,291 @@
+import { useState } from "react";
+import { COLORS, TYPE_ORDER, cardColors, cardTypes, groupEntries, matchesSearch, norm } from "../lib/cards";
+import CardTile from "./CardTile";
+import ExportMenu from "./ExportMenu";
+import FilterChip from "./FilterChip";
+import ManaText from "./ManaText";
+
+const BOARDS = [
+  ["main", "Deck principal"],
+  ["side", "Réserve"],
+];
+
+export default function DeckView({ deck, onOpen }) {
+  const { deck: entries, cards, markers, sort, setSort, clear, exportText, setStatus, displayCard } = deck;
+  const [search, setSearch] = useState("");
+  const [markerFilter, setMarkerFilter] = useState([]); // ids de marqueurs, ou "none"
+  const [typeFilter, setTypeFilter] = useState([]); // libellés de types (ex. "Créatures")
+  const [colorFilter, setColorFilter] = useState([]); // codes WUBRG, ou "C" pour incolore
+  const [colorExact, setColorExact] = useState(false);
+  const [boardFilter, setBoardFilter] = useState("all"); // "all", "main" ou "side"
+
+  const toggleFilter = (id) =>
+    setMarkerFilter((f) => (f.includes(id) ? f.filter((x) => x !== id) : [...f, id]));
+  // Ignore les marqueurs supprimés entre-temps
+  const activeFilter = markerFilter.filter((id) => id === "none" || markers.some((m) => m.id === id));
+  const matchesMarkers = (e) =>
+    !activeFilter.length ||
+    activeFilter.some((id) => (id === "none" ? !e.markers?.length : e.markers?.includes(id)));
+
+  const known = entries.filter((e) => cards[e.oracleId]);
+
+  const toggleType = (t) =>
+    setTypeFilter((f) => (f.includes(t) ? f.filter((x) => x !== t) : [...f, t]));
+  // Types présents dans le deck, dans l'ordre habituel, avec le nombre de cartes
+  const typeCounts = new Map();
+  for (const e of known) {
+    for (const t of cardTypes(cards[e.oracleId])) typeCounts.set(t, (typeCounts.get(t) || 0) + e.qty);
+  }
+  const deckTypes = TYPE_ORDER.map(([, fr]) => fr).concat("Autres").filter((t) => typeCounts.has(t));
+  const activeTypes = typeFilter.filter((t) => typeCounts.has(t));
+  const matchesTypes = (e) =>
+    !activeTypes.length || cardTypes(cards[e.oracleId]).some((t) => activeTypes.includes(t));
+
+  // "Incolore" exclut les couleurs, et inversement
+  const toggleColor = (c) =>
+    setColorFilter((f) => {
+      if (f.includes(c)) return f.filter((x) => x !== c);
+      return c === "C" ? ["C"] : [...f.filter((x) => x !== "C"), c];
+    });
+  const colorCount = (c) =>
+    known.reduce((s, e) => {
+      const cols = cardColors(cards[e.oracleId]);
+      return s + ((c === "C" ? !cols.length : cols.includes(c)) ? e.qty : 0);
+    }, 0);
+  const matchesColors = (e) => {
+    if (!colorFilter.length) return true;
+    const cols = cardColors(cards[e.oracleId]);
+    if (colorFilter.includes("C")) return !cols.length;
+    // Toutes les couleurs choisies, et (en mode exact) aucune autre
+    return colorFilter.every((c) => cols.includes(c)) && (!colorExact || cols.length === colorFilter.length);
+  };
+  const sum = (list, board) => list.filter((e) => e.board === board).reduce((s, e) => s + e.qty, 0);
+  const totals = { main: sum(known, "main"), side: sum(known, "side") };
+
+  // Sans réserve, le filtre n'a plus de sens : on revient à "Tout"
+  const activeBoard = totals.side ? boardFilter : "all";
+  const matchesBoard = (e) => activeBoard === "all" || e.board === activeBoard;
+
+  const query = norm(search);
+  const visible = known.filter((e) =>
+    matchesBoard(e) && matchesMarkers(e) && matchesTypes(e) && matchesColors(e) && matchesSearch(cards[e.oracleId], displayCard(e.oracleId).card, query));
+  const chipFiltering = Boolean(activeFilter.length || activeTypes.length || colorFilter.length || activeBoard !== "all");
+  const resetFilters = () => {
+    setMarkerFilter([]);
+    setTypeFilter([]);
+    setColorFilter([]);
+    setColorExact(false);
+    setBoardFilter("all");
+  };
+  const filtering = Boolean(query || activeFilter.length || activeTypes.length || colorFilter.length || activeBoard !== "all");
+  const visibleTotals = { main: sum(visible, "main"), side: sum(visible, "side") };
+
+  async function copyList() {
+    try {
+      await navigator.clipboard.writeText(exportText());
+      setStatus({ type: "ok", text: "Liste copiée dans le presse-papiers." });
+    } catch {
+      setStatus({ type: "err", text: "Copie impossible dans ce navigateur." });
+    }
+  }
+
+  function confirmClear() {
+    if (entries.length && confirm("Vider le deck ?")) clear();
+  }
+
+  return (
+    <section className="panel deck">
+      <div className="deck-head">
+        <h2>
+          Deck{" "}
+          {known.length > 0 && (
+            <span className="count">
+              — {totals.main} cartes{totals.side ? ` + ${totals.side} en réserve` : ""}
+            </span>
+          )}
+        </h2>
+        <div className="deck-tools">
+          <select value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Trier par">
+            <option value="type">Grouper par type</option>
+            <option value="cmc">Grouper par coût</option>
+            <option value="none">Sans groupe</option>
+            <option value="added">Derniers ajouts</option>
+          </select>
+          <button type="button" className="ghost" onClick={copyList} disabled={!known.length}>Copier la liste</button>
+          <button type="button" className="ghost danger" onClick={confirmClear} disabled={!known.length}>Vider</button>
+        </div>
+      </div>
+
+      {known.length > 0 && (
+      <div className="deck-filters">
+        <div className="search">
+          <input
+            type="search"
+            placeholder="Rechercher dans le deck (nom anglais ou traduit)"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            aria-label="Rechercher une carte dans le deck"
+          />
+          {filtering && (
+            <span className="muted small">
+              {visible.length} résultat{visible.length > 1 ? "s" : ""}
+            </span>
+          )}
+          <ExportMenu entries={visible} deck={deck} filtering={filtering} disabled={!visible.length} />
+        </div>
+
+        <div className="filter-chips">
+        {totals.side > 0 && (
+          <FilterChip
+            label="Afficher"
+            summary={BOARDS.find(([b]) => b === activeBoard)?.[1]}
+            active={activeBoard !== "all"}
+            onReset={() => setBoardFilter("all")}
+          >
+            <div className="filter-options">
+              {[["all", "Tout"], ...BOARDS].map(([b, label]) => (
+                <button
+                  key={b}
+                  type="button"
+                  className={`chip ${activeBoard === b ? "active" : ""}`}
+                  style={{ "--chip": "var(--accent)" }}
+                  aria-pressed={activeBoard === b}
+                  onClick={() => setBoardFilter(b)}
+                >
+                  {label}
+                  <span className="muted">{b === "all" ? totals.main + totals.side : totals[b]}</span>
+                </button>
+              ))}
+            </div>
+          </FilterChip>
+        )}
+
+        {deckTypes.length > 1 && (
+          <FilterChip
+            label="Type"
+            summary={activeTypes.length === 1 ? activeTypes[0] : activeTypes.length}
+            active={activeTypes.length > 0}
+            onReset={() => setTypeFilter([])}
+          >
+            <div className="filter-options">
+              {deckTypes.map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  className={`chip ${activeTypes.includes(t) ? "active" : ""}`}
+                  style={{ "--chip": "var(--accent)" }}
+                  aria-pressed={activeTypes.includes(t)}
+                  onClick={() => toggleType(t)}
+                >
+                  {t}
+                  <span className="muted">{typeCounts.get(t)}</span>
+                </button>
+              ))}
+            </div>
+          </FilterChip>
+        )}
+
+        <FilterChip
+          label="Couleur"
+          summary={<>{colorFilter.map((c) => <ManaText key={c} text={`{${c}}`} />)}{colorExact && " seul."}</>}
+          active={colorFilter.length > 0}
+          onReset={() => setColorFilter([])}
+        >
+          <div className="filter-options">
+            {COLORS.concat([["C", "Incolore"]]).map(([c, label]) => (
+              <button
+                key={c}
+                type="button"
+                className={`chip ${colorFilter.includes(c) ? "active" : ""}`}
+                style={{ "--chip": "var(--accent)" }}
+                aria-pressed={colorFilter.includes(c)}
+                title={label}
+                onClick={() => toggleColor(c)}
+              >
+                <ManaText text={`{${c}}`} />
+                <span className="muted">{colorCount(c)}</span>
+              </button>
+            ))}
+          </div>
+          <label className="small muted exact-toggle">
+            <input type="checkbox" checked={colorExact} onChange={(e) => setColorExact(e.target.checked)} />
+            Exactement ces couleurs
+          </label>
+        </FilterChip>
+
+        {markers.length > 0 && (
+          <FilterChip
+            label="Marqueurs"
+            summary={activeFilter.length === 1
+              ? (activeFilter[0] === "none" ? "Sans marqueur" : markers.find((m) => m.id === activeFilter[0])?.label)
+              : activeFilter.length}
+            active={activeFilter.length > 0}
+            onReset={() => setMarkerFilter([])}
+          >
+            <div className="filter-options">
+              {markers.map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  className={`chip ${activeFilter.includes(m.id) ? "active" : ""}`}
+                  style={{ "--chip": m.color }}
+                  aria-pressed={activeFilter.includes(m.id)}
+                  onClick={() => toggleFilter(m.id)}
+                >
+                  <span className="dot" style={{ background: m.color }} />
+                  {m.label}
+                  <span className="muted">{known.filter((e) => e.markers?.includes(m.id)).length}</span>
+                </button>
+              ))}
+              <button
+                type="button"
+                className={`chip ${activeFilter.includes("none") ? "active" : ""}`}
+                aria-pressed={activeFilter.includes("none")}
+                onClick={() => toggleFilter("none")}
+              >
+                <span className="dot empty-dot" />
+                Sans marqueur
+              </button>
+            </div>
+          </FilterChip>
+        )}
+
+        {chipFiltering && (
+          <button type="button" className="link filter-reset" onClick={resetFilters} title="Retirer tous les filtres">
+            Réinitialiser
+          </button>
+        )}
+        </div>
+      </div>
+      )}
+
+      {/* Seule cette zone défile (verticalement) */}
+      <div className="deck-cards">
+      {!known.length && <p className="empty">Aucune carte. Ajoutez une carte ou importez une liste.</p>}
+      {known.length > 0 && !visible.length && (
+        <p className="empty">Aucune carte du deck ne correspond aux filtres.</p>
+      )}
+
+      {BOARDS.map(([board, title]) => {
+        const list = visible.filter((e) => e.board === board);
+        if (!list.length) return null;
+        return (
+          <div key={board}>
+            {totals.side > 0 && <h3 className="board-title">{title} ({visibleTotals[board]})</h3>}
+            {groupEntries(list, cards, sort).map((g) => (
+              <div key={g.key || "all"}>
+                {g.key && <h4 className="group-title">{g.key} ({g.count})</h4>}
+                <div className="grid">
+                  {g.list.map((e) => (
+                    <CardTile key={`${e.oracleId}|${e.board}`} entry={e} deck={deck} onOpen={onOpen} />
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        );
+      })}
+      </div>
+    </section>
+  );
+}

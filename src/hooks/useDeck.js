@@ -1,0 +1,542 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { fetchCollection, fetchFuzzy, searchAll } from "../lib/scryfall";
+import { hasImage, isTranslated, nameKeys, norm } from "../lib/cards";
+
+/*
+ * Sauvegarde (localStorage, clé STORAGE_KEY) :
+ * {
+ *   version: 2, activeId, lang, sort,
+ *   decks: [{
+ *     id, name, createdAt,
+ *     entries: [{ cardId, oracleId, qty, board: "main" | "side", markers: [markerId], addedAt }],
+ *     markers: [{ id, color, label }],
+ *     links: [{ id, a: oracleId, b: oracleId, note }]   // alternatives, sens unique : a a pour alternative b
+ *   }]
+ * }
+ * L'ancienne sauvegarde (LEGACY_KEY, un seul deck) est migrée au premier chargement
+ * puis conservée telle quelle comme copie de secours.
+ */
+const STORAGE_KEY = "deckMagic.v2";
+const LEGACY_KEY = "deckMagic.v1";
+
+const DEFAULT_MARKERS = [
+  { id: "red", color: "#e5484d", label: "Rouge" },
+  { id: "blue", color: "#3e8ed0", label: "Bleu" },
+  { id: "green", color: "#46a758", label: "Vert" },
+  { id: "yellow", color: "#f5c542", label: "Jaune" },
+];
+
+const newId = (prefix = "m") => `${prefix}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+const union = (a = [], b = []) => [...new Set([...a, ...b])];
+
+function makeDeck(name, extra = {}) {
+  return {
+    id: newId("d"),
+    name,
+    createdAt: Date.now(),
+    entries: [],
+    markers: DEFAULT_MARKERS.map((m) => ({ ...m })),
+    links: [],
+    ...extra,
+  };
+}
+
+function readStorage() {
+  try {
+    const v2 = JSON.parse(localStorage.getItem(STORAGE_KEY));
+    if (v2?.decks?.length) return { v2 };
+  } catch { /* ignore */ }
+  try {
+    const v1 = JSON.parse(localStorage.getItem(LEGACY_KEY));
+    if (v1) return { v1 };
+  } catch { /* ignore */ }
+  return {};
+}
+
+/** Retire les liaisons dont une des cartes n'est plus dans le deck (ni deck, ni réserve). */
+function pruneLinks(deck) {
+  const links = deck.links || [];
+  const present = new Set(deck.entries.map((e) => e.oracleId));
+  const kept = links.filter((l) => present.has(l.a) && present.has(l.b));
+  return kept.length === links.length ? deck : { ...deck, links: kept };
+}
+
+/** Convertit l'ancien format `alternatives` (carte -> cartes libres) en liaisons entre cartes du deck. */
+function migrateAlternatives(deck) {
+  if (!deck.alternatives) return deck;
+  const { alternatives, ...rest } = deck;
+  const links = [...(rest.links || [])];
+  for (const [a, list] of Object.entries(alternatives)) {
+    for (const alt of list) {
+      const exists = links.some((l) => (l.a === a && l.b === alt.oracleId) || (l.a === alt.oracleId && l.b === a));
+      if (!exists) links.push({ id: alt.id, a, b: alt.oracleId, note: alt.note || "" });
+    }
+  }
+  return pruneLinks({ ...rest, links });
+}
+
+/** Cherche la meilleure impression traduite pour chaque oracle id. */
+export async function fetchLocalized(oracleIds, lang) {
+  const out = {};
+  for (let i = 0; i < oracleIds.length; i += 15) {
+    const chunk = oracleIds.slice(i, i + 15);
+    const q = `(${chunk.map((id) => `oracleid:${id}`).join(" or ")}) lang:${lang}`;
+    const results = await searchAll(q, "&unique=prints&order=released&dir=desc");
+    for (const id of chunk) {
+      // Résultats du plus récent au plus ancien : on garde la première
+      // impression avec un nom réellement traduit et une vraie image.
+      const score = (c) => (isTranslated(c) ? 2 : 0) + (hasImage(c) ? 1 : 0);
+      out[`${id}|${lang}`] = results
+        .filter((c) => c.oracle_id === id)
+        .reduce((a, c) => (!a || score(c) > score(a) ? c : a), null);
+    }
+  }
+  return out;
+}
+
+/** Résout des noms anglais en cartes Scryfall (exact, puis approché). */
+export async function resolveEntries(entries) {
+  const uniqueNames = [...new Set(entries.map((e) => e.name))];
+  const { found } = await fetchCollection(uniqueNames.map((name) => ({ name })));
+
+  const byName = new Map();
+  for (const card of found) for (const k of nameKeys(card)) byName.set(k, card);
+
+  const failed = [];
+  for (const n of uniqueNames.filter((n) => !byName.has(norm(n)))) {
+    const card = await fetchFuzzy(n);
+    if (card) byName.set(norm(n), card);
+    else failed.push(n);
+  }
+
+  const cards = {};
+  const resolved = [];
+  for (const e of entries) {
+    const card = byName.get(norm(e.name));
+    if (!card) continue;
+    cards[card.oracle_id] = card;
+    resolved.push({
+      oracleId: card.oracle_id, cardId: card.id, qty: e.qty, board: e.board,
+      name: e.name, markerLabels: e.markerLabels || [],
+    });
+  }
+  return { cards, resolved, failed };
+}
+
+/** additions : [{ oracleId, cardId, qty, board, markers?: [markerId] }] */
+function mergeDeck(entries, additions) {
+  const next = entries.map((d) => ({ ...d }));
+  const now = Date.now();
+  for (const { oracleId, cardId, qty, board, markers = [] } of additions) {
+    const existing = next.find((d) => d.oracleId === oracleId && d.board === board);
+    if (existing) { existing.qty += qty; existing.addedAt = now; existing.markers = union(existing.markers, markers); }
+    else next.push({ oracleId, cardId, qty, board, markers: [...markers], addedAt: now });
+  }
+  return next;
+}
+
+/** Couleurs pour les marqueurs importés sans couleur. */
+const FALLBACK_COLORS = ["#e5484d", "#3e8ed0", "#46a758", "#f5c542", "#a35bd6", "#e8833a", "#3fb8af", "#d6589f"];
+
+/**
+ * Applique un import complet à un deck : cartes + marqueurs (retrouvés par nom, créés sinon)
+ * + liaisons d'alternatives (si les deux cartes sont dans le deck après l'import).
+ */
+function applyImport(deck, { resolved, replace, markerDefs, linkDefs, oracleByName }) {
+  const markers = deck.markers.map((m) => ({ ...m }));
+  const idByLabel = new Map(markers.map((m) => [norm(m.label), m.id]));
+  const colorOf = new Map(markerDefs.map((m) => [norm(m.label), m.color]));
+
+  const markerId = (label) => {
+    const key = norm(label);
+    if (!idByLabel.has(key)) {
+      const color = colorOf.get(key) || FALLBACK_COLORS[markers.length % FALLBACK_COLORS.length];
+      const m = { id: newId(), color, label: label.trim() };
+      markers.push(m);
+      idByLabel.set(key, m.id);
+    }
+    return idByLabel.get(key);
+  };
+  // Marqueurs de la section « Marqueurs », même s'ils ne sont posés sur aucune carte
+  markerDefs.forEach((m) => markerId(m.label));
+
+  const additions = resolved.map((r) => ({ ...r, markers: r.markerLabels.map(markerId) }));
+  const entries = mergeDeck(replace ? [] : deck.entries, additions);
+
+  const present = new Set(entries.map((e) => e.oracleId));
+  const links = replace ? [] : [...(deck.links || [])];
+  for (const l of linkDefs) {
+    const a = oracleByName.get(norm(l.a));
+    const b = oracleByName.get(norm(l.b));
+    if (!a || !b || a === b || !present.has(a) || !present.has(b)) continue;
+    if (links.some((x) => x.a === a && x.b === b)) continue;
+    links.push({ id: newId("l"), a, b, note: l.note || "" });
+  }
+  return { ...deck, entries, markers, links };
+}
+
+/** État initial à partir de la sauvegarde (la migration v1 se termine dans un effet). */
+function initialState(stored) {
+  if (stored.v2) {
+    const decks = stored.v2.decks.map((d) => migrateAlternatives({ links: [], markers: [], entries: [], ...d }));
+    const activeId = decks.some((d) => d.id === stored.v2.activeId) ? stored.v2.activeId : decks[0].id;
+    return { decks, activeId, lang: stored.v2.lang, sort: stored.v2.sort };
+  }
+  const first = makeDeck("Mon deck", stored.v1?.markers ? { markers: stored.v1.markers } : {});
+  return { decks: [first], activeId: first.id, lang: stored.v1?.lang, sort: stored.v1?.sort };
+}
+
+export function useDeck() {
+  const stored = useRef(readStorage()).current;
+  const init = useRef(null);
+  if (!init.current) init.current = initialState(stored);
+
+  const [decks, setDecks] = useState(init.current.decks);
+  const [activeId, setActiveId] = useState(init.current.activeId);
+  const [cards, setCards] = useState({});          // oracleId -> carte anglaise (cache commun à tous les decks)
+  const [localized, setLocalized] = useState({});  // `${oracleId}|${lang}` -> carte | null
+  const [lang, setLang] = useState(init.current.lang || "fr");
+  const [sort, setSort] = useState(init.current.sort || "type");
+  const [ready, setReady] = useState(!stored.v1?.deck?.length); // attend la migration v1 éventuelle
+  const [status, setStatus] = useState(null);      // { type, text, failed? }
+  const [busy, setBusy] = useState(false);
+  const [translating, setTranslating] = useState(false);
+  const [loadingCards, setLoadingCards] = useState(false);
+
+  const active = decks.find((d) => d.id === activeId) || decks[0];
+  const activeRef = useRef(active.id);
+  activeRef.current = active.id;
+  const decksRef = useRef(decks);
+  decksRef.current = decks;
+  const cardsRef = useRef(cards);
+  cardsRef.current = cards;
+
+  /** Modifie un deck précis (les liaisons orphelines sont nettoyées au passage). */
+  const updateDeck = useCallback((deckId, fn) => {
+    setDecks((prev) => prev.map((d) => (d.id === deckId ? pruneLinks(fn(d)) : d)));
+  }, []);
+
+  // Équivalents de l'ancien état « un seul deck », appliqués au deck actif
+  const setDeck = useCallback((updater) => {
+    updateDeck(activeRef.current, (d) => ({ ...d, entries: typeof updater === "function" ? updater(d.entries) : updater }));
+  }, [updateDeck]);
+  const setMarkers = useCallback((updater) => {
+    updateDeck(activeRef.current, (d) => ({ ...d, markers: typeof updater === "function" ? updater(d.markers) : updater }));
+  }, [updateDeck]);
+
+  /* ----- Migration de l'ancienne sauvegarde (un seul deck) ----- */
+  const migrationStarted = useRef(false);
+  useEffect(() => {
+    if (ready || migrationStarted.current) return;
+    migrationStarted.current = true;
+    const legacy = stored.v1.deck;
+    const deckId = init.current.activeId;
+    setStatus({ type: "info", text: "Chargement du deck…" });
+    fetchCollection(legacy.map((d) => ({ id: d.id })))
+      .then(({ found }) => {
+        const byId = new Map(found.map((c) => [c.id, c]));
+        const loadedCards = {};
+        const entries = [];
+        legacy.forEach((d, i) => {
+          const card = byId.get(d.id);
+          if (!card) return;
+          loadedCards[card.oracle_id] = card;
+          entries.push({
+            cardId: card.id, oracleId: card.oracle_id, qty: d.qty, board: d.board,
+            markers: d.markers || [], addedAt: d.addedAt ?? i,
+          });
+        });
+        setCards((prev) => ({ ...prev, ...loadedCards }));
+        updateDeck(deckId, (d) => ({ ...d, entries }));
+        setStatus(null);
+      })
+      .catch(() => setStatus({ type: "err", text: "Impossible de recharger le deck sauvegardé." }))
+      .finally(() => setReady(true));
+  }, [ready, stored, updateDeck]);
+
+  /* ----- Sauvegarde ----- */
+  useEffect(() => {
+    if (!ready) return;
+    try {
+      const data = {
+        version: 2,
+        activeId: active.id,
+        lang,
+        sort,
+        decks: decks.map((d) => ({
+          id: d.id,
+          name: d.name,
+          createdAt: d.createdAt,
+          markers: d.markers,
+          links: d.links,
+          entries: d.entries.map(({ cardId, oracleId, qty, board, markers, addedAt }) => ({ cardId, oracleId, qty, board, markers, addedAt })),
+        })),
+      };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    } catch { /* stockage indisponible */ }
+  }, [decks, active.id, lang, sort, ready]);
+
+  /* ----- Chargement des cartes du deck actif ----- */
+  const requestedCards = useRef(new Set());
+  useEffect(() => {
+    const missing = [...new Set(
+      active.entries
+        .filter((r) => r.cardId && !cards[r.oracleId] && !requestedCards.current.has(r.cardId))
+        .map((r) => r.cardId),
+    )];
+    if (!missing.length) return;
+
+    missing.forEach((id) => requestedCards.current.add(id));
+    setLoadingCards(true);
+    fetchCollection(missing.map((id) => ({ id })))
+      .then(({ found }) => setCards((prev) => ({ ...prev, ...Object.fromEntries(found.map((c) => [c.oracle_id, c])) })))
+      .catch(() => {
+        missing.forEach((id) => requestedCards.current.delete(id));
+        setStatus({ type: "err", text: "Impossible de charger les cartes du deck." });
+      })
+      .finally(() => setLoadingCards(false));
+  }, [active, cards]);
+
+  /* ----- Traductions manquantes (cartes du deck actif) ----- */
+  const requested = useRef(new Set());
+  useEffect(() => {
+    if (lang === "en") return;
+    const todo = [...new Set(active.entries.map((d) => d.oracleId))].filter((id) => !requested.current.has(`${id}|${lang}`));
+    if (!todo.length) return;
+
+    todo.forEach((id) => requested.current.add(`${id}|${lang}`));
+    setTranslating(true);
+    fetchLocalized(todo, lang)
+      .then((res) => setLocalized((prev) => ({ ...prev, ...res })))
+      .catch(() => todo.forEach((id) => requested.current.delete(`${id}|${lang}`)))
+      .finally(() => setTranslating(false));
+  }, [active, lang]);
+
+  /* ----- Import ----- */
+  /**
+   * Import de cartes. options.markers / options.links : sections « Marqueurs » et « Alternatives »
+   * de parseDeckText (facultatives).
+   */
+  const importEntries = useCallback(async (entries, { replace = false, markers: markerDefs = [], links: linkDefs = [] } = {}) => {
+    if (!entries.length) {
+      setStatus({ type: "err", text: "Aucune carte reconnue dans la saisie." });
+      return false;
+    }
+    const deckId = activeRef.current; // l'import va dans le deck actif au moment du clic
+    setBusy(true);
+    setStatus({ type: "info", text: `Recherche de ${entries.length} carte(s)…` });
+    try {
+      const { cards: newCards, resolved, failed } = await resolveEntries(entries);
+      setCards((prev) => ({ ...prev, ...newCards }));
+
+      // Noms (saisis ou officiels, faces comprises) -> oracleId, pour les alternatives
+      const oracleByName = new Map();
+      for (const r of resolved) oracleByName.set(norm(r.name), r.oracleId);
+      for (const c of Object.values(newCards)) for (const k of nameKeys(c)) oracleByName.set(k, c.oracle_id);
+      const deckNow = decksRef.current.find((d) => d.id === deckId);
+      for (const e of deckNow?.entries || []) {
+        const c = cardsRef.current[e.oracleId];
+        if (c) for (const k of nameKeys(c)) if (!oracleByName.has(k)) oracleByName.set(k, e.oracleId);
+      }
+
+      updateDeck(deckId, (d) => applyImport(d, { resolved, replace, markerDefs, linkDefs, oracleByName }));
+
+      const added = resolved.reduce((s, r) => s + r.qty, 0);
+      const extras = [
+        markerDefs.length || resolved.some((r) => r.markerLabels.length) ? "marqueurs" : null,
+        linkDefs.length ? `${linkDefs.length} alternative(s)` : null,
+      ].filter(Boolean);
+      setStatus({
+        type: "ok",
+        text: `${added} carte(s) ajoutée(s)${extras.length ? `, avec ${extras.join(" et ")}` : ""}.`,
+        failed,
+      });
+      return failed.length === 0;
+    } catch (err) {
+      setStatus({ type: "err", text: err.message || "Erreur réseau" });
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }, [updateDeck]);
+
+  const updateEntry = useCallback((oracleId, board, action) => {
+    setDeck((prev) => {
+      let next = prev.map((d) => ({ ...d }));
+      const entry = next.find((d) => d.oracleId === oracleId && d.board === board);
+      if (!entry) return prev;
+      if (action === "inc") entry.qty++;
+      if (action === "dec") entry.qty--;
+      if (action === "remove") entry.qty = 0;
+      if (action === "move") {
+        const target = board === "main" ? "side" : "main";
+        const other = next.find((d) => d.oracleId === oracleId && d.board === target);
+        if (other) { other.qty += entry.qty; other.markers = union(other.markers, entry.markers); entry.qty = 0; }
+        else entry.board = target;
+      }
+      next = next.filter((d) => d.qty > 0);
+      return next;
+    });
+  }, [setDeck]);
+
+  /* ----- Marqueurs (propres à chaque deck) ----- */
+
+  const toggleMarker = useCallback((oracleId, board, markerId) => {
+    setDeck((prev) => prev.map((d) => {
+      if (d.oracleId !== oracleId || d.board !== board) return d;
+      const has = d.markers?.includes(markerId);
+      return { ...d, markers: has ? d.markers.filter((m) => m !== markerId) : union(d.markers, [markerId]) };
+    }));
+  }, [setDeck]);
+
+  /** Pose un marqueur (sans le retirer ailleurs) sur ces cartes, dans le deck ou la réserve. */
+  const addMarkerTo = useCallback((oracleIds, board, markerId) => {
+    const ids = new Set(oracleIds);
+    setDeck((prev) => prev.map((d) => (ids.has(d.oracleId) && d.board === board ? { ...d, markers: union(d.markers, [markerId]) } : d)));
+  }, [setDeck]);
+
+  const addMarker = useCallback((color = "#a35bd6", label = "Nouveau") => {
+    setMarkers((prev) => [...prev, { id: newId(), color, label }]);
+  }, [setMarkers]);
+
+  const updateMarker = useCallback((id, changes) => {
+    setMarkers((prev) => prev.map((m) => (m.id === id ? { ...m, ...changes } : m)));
+  }, [setMarkers]);
+
+  const removeMarker = useCallback((id) => {
+    updateDeck(activeRef.current, (d) => ({
+      ...d,
+      markers: d.markers.filter((m) => m.id !== id),
+      entries: d.entries.map((e) => (e.markers?.includes(id) ? { ...e, markers: e.markers.filter((m) => m !== id) } : e)),
+    }));
+  }, [updateDeck]);
+
+  const clear = useCallback(() => { setDeck([]); setStatus(null); }, [setDeck]);
+
+  /* ----- Alternatives : liaisons entre deux cartes du deck (deck ou réserve) ----- */
+
+  /** Lie deux cartes déjà présentes dans le deck. Renvoie { ok, error? }. */
+  const addLink = useCallback((oracleId, otherId, note = "") => {
+    const deck = decksRef.current.find((d) => d.id === activeRef.current);
+    if (!deck) return { ok: false, error: "Deck introuvable." };
+    if (oracleId === otherId) return { ok: false, error: "Une carte ne peut pas être sa propre alternative." };
+    const present = new Set(deck.entries.map((e) => e.oracleId));
+    if (!present.has(oracleId) || !present.has(otherId)) {
+      return { ok: false, error: "Les deux cartes doivent être dans le deck ou la réserve." };
+    }
+    const exists = (deck.links || []).some((l) => l.a === oracleId && l.b === otherId);
+    if (exists) return { ok: false, error: "Cette carte est déjà une alternative de celle-ci." };
+    updateDeck(deck.id, (d) => ({
+      ...d,
+      links: [...(d.links || []), { id: newId("l"), a: oracleId, b: otherId, note: note.trim() }],
+    }));
+    return { ok: true };
+  }, [updateDeck]);
+
+  const updateLink = useCallback((linkId, changes) => {
+    updateDeck(activeRef.current, (d) => ({
+      ...d,
+      links: (d.links || []).map((l) => (l.id === linkId ? { ...l, ...changes } : l)),
+    }));
+  }, [updateDeck]);
+
+  const removeLink = useCallback((linkId) => {
+    updateDeck(activeRef.current, (d) => ({ ...d, links: (d.links || []).filter((l) => l.id !== linkId) }));
+  }, [updateDeck]);
+
+  /**
+   * Liaisons d'une carte (sens unique : a « a pour alternative » b) :
+   *  - to   : ses alternatives       [{ id, other, note }]
+   *  - from : les cartes dont elle est l'alternative [{ id, other, note }]
+   */
+  const linksFor = useCallback((oracleId) => {
+    const links = active.links || [];
+    return {
+      to: links.filter((l) => l.a === oracleId).map((l) => ({ id: l.id, other: l.b, note: l.note })),
+      from: links.filter((l) => l.b === oracleId).map((l) => ({ id: l.id, other: l.a, note: l.note })),
+    };
+  }, [active]);
+
+  /* ----- Gestion des decks ----- */
+
+  const switchDeck = useCallback((id) => { setActiveId(id); setStatus(null); }, []);
+
+  const createDeck = useCallback((name) => {
+    const deck = makeDeck(name?.trim() || "Nouveau deck");
+    setDecks((prev) => [...prev, deck]);
+    setActiveId(deck.id);
+    setStatus(null);
+  }, []);
+
+  const duplicateDeck = useCallback((id, name) => {
+    const source = decksRef.current.find((d) => d.id === id);
+    if (!source) return;
+    const copy = {
+      ...structuredClone(source),
+      id: newId("d"),
+      name: name?.trim() || `${source.name} (copie)`,
+      createdAt: Date.now(),
+    };
+    setDecks((prev) => [...prev, copy]);
+    setActiveId(copy.id);
+    setStatus(null);
+  }, []);
+
+  const renameDeck = useCallback((id, name) => {
+    if (!name?.trim()) return;
+    setDecks((prev) => prev.map((d) => (d.id === id ? { ...d, name: name.trim() } : d)));
+  }, []);
+
+  const deleteDeck = useCallback((id) => {
+    const remaining = decksRef.current.filter((d) => d.id !== id);
+    const next = remaining.length ? remaining : [makeDeck("Mon deck")];
+    setDecks(next);
+    if (activeRef.current === id) setActiveId(next[0].id);
+    setStatus(null);
+  }, []);
+
+  /* ----- Affichage ----- */
+
+  /** Carte à afficher dans la langue courante (repli sur l'anglais). */
+  const displayCard = useCallback((oracleId) => {
+    const en = cards[oracleId];
+    if (lang === "en") return { card: en, fallback: false, pending: false };
+    const key = `${oracleId}|${lang}`;
+    if (!(key in localized)) return { card: en, fallback: false, pending: true };
+    const loc = localized[key];
+    return loc ? { card: loc, fallback: false, pending: false } : { card: en, fallback: true, pending: false };
+  }, [cards, localized, lang]);
+
+  const exportText = useCallback(() => {
+    const lines = (board) => active.entries
+      .filter((d) => d.board === board && cards[d.oracleId])
+      .map((d) => `${d.qty} ${cards[d.oracleId].name}`);
+    const main = lines("main"), side = lines("side");
+    return main.join("\n") + (side.length ? `\n\nSideboard\n${side.join("\n")}` : "");
+  }, [active, cards]);
+
+  const deckList = decks.map((d) => ({
+    id: d.id,
+    name: d.name,
+    main: d.entries.filter((e) => e.board === "main").reduce((s, e) => s + e.qty, 0),
+    side: d.entries.filter((e) => e.board === "side").reduce((s, e) => s + e.qty, 0),
+  }));
+
+  return {
+    // Deck actif (mêmes noms qu'avant pour les composants existants)
+    deck: active.entries,
+    markers: active.markers,
+    links: active.links || [],
+    linksFor,
+    cards, lang, sort, status, busy, translating, loadingCards,
+    setLang, setSort, setStatus,
+    importEntries, updateEntry, clear, displayCard, exportText,
+    toggleMarker, addMarkerTo, addMarker, updateMarker, removeMarker,
+    addLink, updateLink, removeLink,
+    // Gestion des decks
+    decks: deckList,
+    activeId: active.id,
+    activeName: active.name,
+    switchDeck, createDeck, duplicateDeck, renameDeck, deleteDeck,
+  };
+}
