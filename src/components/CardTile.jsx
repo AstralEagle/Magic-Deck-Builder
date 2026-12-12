@@ -12,6 +12,7 @@ export default function CardTile({ entry, deck, onOpen }) {
 
   return (
     <div className="card">
+      <div className="card-media">
       <button type="button" className="card-open" onClick={() => onOpen(entry)} title={added ? `${name}
 Ajoutée le ${added}` : name}>
         {img
@@ -26,7 +27,6 @@ Ajoutée le ${added}` : name}>
           ⇄ {altCount}
         </span>
       )}
-      <div className="card-name" title={name}>{name}</div>
       <div className="card-ctrl">
         <button type="button" onClick={() => act("dec")} title="Retirer un exemplaire">−</button>
         <button type="button" onClick={() => act("inc")} title="Ajouter un exemplaire">+</button>
@@ -40,6 +40,8 @@ Ajoutée le ${added}` : name}>
         </button>
         <button type="button" className="rm" onClick={() => act("remove")} title="Supprimer">✕</button>
       </div>
+      </div>
+      <div className="card-name" title={name}>{name}</div>
     </div>
   );
 }

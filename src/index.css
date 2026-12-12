@@ -294,6 +294,25 @@ img.mana { width: 1em; height: 1em; vertical-align: -0.12em; margin: 0 1px; }
 .card:hover .card-ctrl, .card:focus-within .card-ctrl { opacity: 1; }
 .card-ctrl button { white-space: nowrap; line-height: 1.5; padding: 1px 9px; font-size: .85rem; background: var(--panel-2); color: var(--text); border: 1px solid #353a45; }
 .card-ctrl button.rm { margin-left: auto; color: var(--danger); }
+/* Tactile / petit écran : commandes sous l'image, après le nom */
+.card { display: flex; flex-direction: column; }
+.card-media { display: contents; }
+.card-ctrl { order: 2; }
+
+/* Ordinateur (souris) : les commandes se superposent au bas de l'image, au survol */
+@media (hover: hover) and (min-width: 761px) {
+  .card { display: block; }
+  .card-media { display: block; position: relative; }
+  .card-ctrl {
+    position: absolute; left: 6px; right: 6px; bottom: 6px;
+    margin: 0; gap: 3px; padding: 4px;
+    background: rgba(12, 14, 18, .82); border-radius: 7px;
+    opacity: 0; pointer-events: none;
+  }
+  .card:hover .card-ctrl, .card:focus-within .card-ctrl,
+  .card-ctrl:has(.marker-picker [aria-expanded="true"]) { opacity: 1; pointer-events: auto; }
+  .card-ctrl button { padding: 1px 6px; font-size: .8rem; }
+}
 
 .list-mode .grid { display: block; }
 
@@ -377,6 +396,9 @@ dialog::backdrop { background: rgba(0,0,0,.7); }
 }
 .filter-options { display: flex; flex-wrap: wrap; gap: 6px; }
 .filter-panel .chip { font-size: .8rem; }
+.num-filter { display: inline-flex; align-items: center; gap: 4px; margin-right: 8px; }
+.num-filter select { width: auto; padding: 3px 6px; }
+.num-filter input { width: 64px; padding: 3px 6px; }
 
 /* ----- Statistiques ----- */
 .stats-scope { margin: 0 0 10px; }

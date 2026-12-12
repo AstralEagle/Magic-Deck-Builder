@@ -129,6 +129,29 @@ export function cardTypes(card) {
   return types.length ? types : ["Autres"];
 }
 
+/**
+ * Force / endurance de la face avant, en nombre ("*" ou "1+*" comptent pour leur partie fixe, 0 sinon).
+ * null si la carte n'en a pas (non-créature).
+ */
+export function cardStat(card, key) {
+  const raw = card?.[key] ?? card?.card_faces?.[0]?.[key];
+  if (raw == null) return null;
+  const n = parseFloat(raw);
+  return Number.isNaN(n) ? 0 : n;
+}
+
+/** Comparaison numérique pour les filtres : op parmi "=", "<", ">", "<=", ">=". */
+export function compareNum(value, op, target) {
+  if (value == null) return false;
+  switch (op) {
+    case "<": return value < target;
+    case ">": return value > target;
+    case "<=": return value <= target;
+    case ">=": return value >= target;
+    default: return value === target;
+  }
+}
+
 export const COLORS = [
   ["W", "Blanc"],
   ["U", "Bleu"],

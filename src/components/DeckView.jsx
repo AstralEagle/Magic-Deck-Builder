@@ -1,9 +1,10 @@
 import { useState } from "react";
-import { COLORS, TYPE_ORDER, cardColors, cardTypes, groupEntries, matchesSearch, norm } from "../lib/cards";
+import { COLORS, TYPE_ORDER, cardColors, cardStat, cardTypes, compareNum, groupEntries, matchesSearch, norm } from "../lib/cards";
 import CardTile from "./CardTile";
 import ExportMenu from "./ExportMenu";
 import FilterChip from "./FilterChip";
 import ManaText from "./ManaText";
+import NumFilter, { EMPTY_NUM, numSummary, numTarget } from "./NumFilter";
 import Sheet from "./Sheet";
 
 const BOARDS = [
@@ -23,6 +24,9 @@ export default function DeckView({ deck, onOpen, mobile = false, onAdd }) {
   const [colorFilter, setColorFilter] = useState([]); // codes WUBRG, ou "C" pour incolore
   const [colorExact, setColorExact] = useState(false);
   const [boardFilter, setBoardFilter] = useState("all"); // "all", "main" ou "side"
+  const [cmcFilter, setCmcFilter] = useState(EMPTY_NUM); // coût de mana : { op, value }
+  const [powerFilter, setPowerFilter] = useState(EMPTY_NUM); // force
+  const [toughFilter, setToughFilter] = useState(EMPTY_NUM); // endurance
   const [sheet, setSheet] = useState(null); // mobile : "filters" | "export"
 
   const toggleFilter = (id) =>
@@ -72,20 +76,40 @@ export default function DeckView({ deck, onOpen, mobile = false, onAdd }) {
   const activeBoard = totals.side ? boardFilter : "all";
   const matchesBoard = (e) => activeBoard === "all" || e.board === activeBoard;
 
+  // Coût de mana, force et endurance : symbole + chiffre
+  const cmcTarget = numTarget(cmcFilter);
+  const powerTarget = numTarget(powerFilter);
+  const toughTarget = numTarget(toughFilter);
+  const hasCreatures = typeCounts.has("Créatures");
+  const ptActive = hasCreatures && (powerTarget != null || toughTarget != null);
+  const matchesNumbers = (e) => {
+    const c = cards[e.oracleId];
+    if (cmcTarget != null && !compareNum(c.cmc ?? 0, cmcFilter.op, cmcTarget)) return false;
+    if (!ptActive) return true;
+    // Force / endurance : seules les créatures (ou cartes qui en ont) peuvent correspondre
+    if (powerTarget != null && !compareNum(cardStat(c, "power"), powerFilter.op, powerTarget)) return false;
+    if (toughTarget != null && !compareNum(cardStat(c, "toughness"), toughFilter.op, toughTarget)) return false;
+    return true;
+  };
+
   const query = norm(search);
   const visible = known.filter((e) =>
-    matchesBoard(e) && matchesMarkers(e) && matchesTypes(e) && matchesColors(e) && matchesSearch(cards[e.oracleId], displayCard(e.oracleId).card, query));
-  const chipFiltering = Boolean(activeFilter.length || activeTypes.length || colorFilter.length || activeBoard !== "all");
+    matchesBoard(e) && matchesMarkers(e) && matchesTypes(e) && matchesColors(e) && matchesNumbers(e) && matchesSearch(cards[e.oracleId], displayCard(e.oracleId).card, query));
+  const numFiltering = cmcTarget != null || ptActive;
+  const chipFiltering = Boolean(activeFilter.length || activeTypes.length || colorFilter.length || activeBoard !== "all" || numFiltering);
   const resetFilters = () => {
     setMarkerFilter([]);
     setTypeFilter([]);
     setColorFilter([]);
     setColorExact(false);
     setBoardFilter("all");
+    setCmcFilter(EMPTY_NUM);
+    setPowerFilter(EMPTY_NUM);
+    setToughFilter(EMPTY_NUM);
   };
-  const filtering = Boolean(query || activeFilter.length || activeTypes.length || colorFilter.length || activeBoard !== "all");
+  const filtering = Boolean(query || chipFiltering);
   const visibleTotals = { main: sum(visible, "main"), side: sum(visible, "side") };
-  const activeCount = [query, activeFilter.length, activeTypes.length, colorFilter.length, activeBoard !== "all"].filter(Boolean).length;
+  const activeCount = [query, activeFilter.length, activeTypes.length, colorFilter.length, activeBoard !== "all", cmcTarget != null, ptActive].filter(Boolean).length;
   const visibleCount = visibleTotals.main + visibleTotals.side;
 
   async function copyList() {
@@ -199,6 +223,27 @@ export default function DeckView({ deck, onOpen, mobile = false, onAdd }) {
             Exactement ces couleurs
           </label>
         </FilterChip>
+
+        <FilterChip
+          label="Coût"
+          summary={numSummary(cmcFilter)}
+          active={cmcTarget != null}
+          onReset={() => setCmcFilter(EMPTY_NUM)}
+        >
+          <NumFilter label="Coût de mana" value={cmcFilter} onChange={setCmcFilter} />
+        </FilterChip>
+
+        {hasCreatures && (
+          <FilterChip
+            label="Force / End."
+            summary={[powerTarget != null && `F ${numSummary(powerFilter)}`, toughTarget != null && `E ${numSummary(toughFilter)}`].filter(Boolean).join(", ")}
+            active={ptActive}
+            onReset={() => { setPowerFilter(EMPTY_NUM); setToughFilter(EMPTY_NUM); }}
+          >
+            <NumFilter label="Force" value={powerFilter} onChange={setPowerFilter} />
+            <NumFilter label="Endurance" value={toughFilter} onChange={setToughFilter} />
+          </FilterChip>
+        )}
 
         {markers.length > 0 && (
           <FilterChip
