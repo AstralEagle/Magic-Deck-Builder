@@ -9,9 +9,10 @@ import Tabs from "./Tabs";
  * puis des onglets. L'onglet « Détails » est intégré ; les autres arrivent par `extraTabs`
  * ([{ id, label, render }]) — il suffit d'en ajouter pour créer un nouvel onglet.
  */
-export default function CardViewer({ card, english, entry, markers, onToggleMarker, onClose, extraTabs = [], tab, onTabChange }) {
+export default function CardViewer({ card, english, entry, markers, onToggleMarker, onMove, onClose, extraTabs = [] }) {
   const ref = useRef(null);
   const [faceIndex, setFaceIndex] = useState(0);
+  const [tab, setTab] = useState("details"); // chaque ouverture commence sur « Détails »
 
   useEffect(() => {
     const dialog = ref.current;
@@ -36,13 +37,33 @@ export default function CardViewer({ card, english, entry, markers, onToggleMark
           <p className="muted">
             {card.set_name} ({card.set.toUpperCase()}) · {card.lang.toUpperCase()}
           </p>
-          <h4 className="group-title">Marqueurs</h4>
-          <MarkerToggles ids={entry.markers} markers={markers} onToggle={onToggleMarker} />
+          {/* Pas d'emplacement ni de marqueurs pour une carte hors deck (ex. jeton) */}
+          {entry && (
+            <>
+              <h4 className="group-title">Emplacement</h4>
+              <div className="segmented" role="group" aria-label="Emplacement de la carte">
+                {[["main", "Deck principal"], ["side", "Réserve"]].map(([board, label]) => (
+                  <button
+                    key={board}
+                    type="button"
+                    className={entry.board === board ? "active" : ""}
+                    aria-pressed={entry.board === board}
+                    onClick={() => entry.board !== board && onMove?.(board)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <h4 className="group-title">Marqueurs</h4>
+              <MarkerToggles ids={entry.markers} markers={markers} onToggle={onToggleMarker} />
+            </>
+          )}
         </div>
       ),
     },
     ...extraTabs,
   ];
+  const activeTab = tabs.some((t) => t.id === tab) ? tab : "details";
 
   return (
     <dialog
@@ -58,7 +79,7 @@ export default function CardViewer({ card, english, entry, markers, onToggleMark
             {card.lang !== "en" && <p className="muted">{englishTitle}</p>}
           </header>
 
-          <Tabs tabs={tabs} active={tab} onChange={onTabChange} className="viewer-tabs" />
+          <Tabs tabs={tabs} active={activeTab} onChange={setTab} className="viewer-tabs" />
 
           <div className="viewer-actions">
             {images.length > 1 && (

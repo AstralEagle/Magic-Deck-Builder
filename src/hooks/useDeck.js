@@ -10,7 +10,8 @@ import { hasImage, isTranslated, nameKeys, norm } from "../lib/cards";
  *     id, name, createdAt,
  *     entries: [{ cardId, oracleId, qty, board: "main" | "side", markers: [markerId], addedAt }],
  *     markers: [{ id, color, label }],
- *     links: [{ id, a: oracleId, b: oracleId, note }]   // alternatives, sens unique : a a pour alternative b
+ *     links: [{ id, a: oracleId, b: oracleId, note }],  // alternatives, sens unique : a a pour alternative b
+ *     notes: { [oracleId]: texte }                      // description libre de chaque carte
  *   }]
  * }
  * L'ancienne sauvegarde (LEGACY_KEY, un seul deck) est migrée au premier chargement
@@ -37,6 +38,7 @@ function makeDeck(name, extra = {}) {
     entries: [],
     markers: DEFAULT_MARKERS.map((m) => ({ ...m })),
     links: [],
+    notes: {},
     ...extra,
   };
 }
@@ -53,12 +55,15 @@ function readStorage() {
   return {};
 }
 
-/** Retire les liaisons dont une des cartes n'est plus dans le deck (ni deck, ni réserve). */
+/** Retire les liaisons et descriptions des cartes qui ne sont plus dans le deck (ni deck, ni réserve). */
 function pruneLinks(deck) {
   const links = deck.links || [];
+  const notes = deck.notes || {};
   const present = new Set(deck.entries.map((e) => e.oracleId));
   const kept = links.filter((l) => present.has(l.a) && present.has(l.b));
-  return kept.length === links.length ? deck : { ...deck, links: kept };
+  const keptNotes = Object.keys(notes).filter((id) => present.has(id));
+  if (kept.length === links.length && keptNotes.length === Object.keys(notes).length) return deck;
+  return { ...deck, links: kept, notes: Object.fromEntries(keptNotes.map((id) => [id, notes[id]])) };
 }
 
 /** Convertit l'ancien format `alternatives` (carte -> cartes libres) en liaisons entre cartes du deck. */
@@ -76,12 +81,12 @@ function migrateAlternatives(deck) {
 }
 
 /** Cherche la meilleure impression traduite pour chaque oracle id. */
-export async function fetchLocalized(oracleIds, lang) {
+export async function fetchLocalized(oracleIds, lang, extraParams = "") {
   const out = {};
   for (let i = 0; i < oracleIds.length; i += 15) {
     const chunk = oracleIds.slice(i, i + 15);
     const q = `(${chunk.map((id) => `oracleid:${id}`).join(" or ")}) lang:${lang}`;
-    const results = await searchAll(q, "&unique=prints&order=released&dir=desc");
+    const results = await searchAll(q, "&unique=prints&order=released&dir=desc" + extraParams);
     for (const id of chunk) {
       // Résultats du plus récent au plus ancien : on garde la première
       // impression avec un nom réellement traduit et une vraie image.
@@ -142,7 +147,7 @@ const FALLBACK_COLORS = ["#e5484d", "#3e8ed0", "#46a758", "#f5c542", "#a35bd6", 
  * Applique un import complet à un deck : cartes + marqueurs (retrouvés par nom, créés sinon)
  * + liaisons d'alternatives (si les deux cartes sont dans le deck après l'import).
  */
-function applyImport(deck, { resolved, replace, markerDefs, linkDefs, oracleByName }) {
+function applyImport(deck, { resolved, replace, markerDefs, linkDefs, noteDefs = [], oracleByName }) {
   const markers = deck.markers.map((m) => ({ ...m }));
   const idByLabel = new Map(markers.map((m) => [norm(m.label), m.id]));
   const colorOf = new Map(markerDefs.map((m) => [norm(m.label), m.color]));
@@ -172,13 +177,19 @@ function applyImport(deck, { resolved, replace, markerDefs, linkDefs, oracleByNa
     if (links.some((x) => x.a === a && x.b === b)) continue;
     links.push({ id: newId("l"), a, b, note: l.note || "" });
   }
-  return { ...deck, entries, markers, links };
+
+  const notes = replace ? {} : { ...(deck.notes || {}) };
+  for (const n of noteDefs) {
+    const id = oracleByName.get(norm(n.name));
+    if (id && present.has(id) && n.text.trim()) notes[id] = n.text.trim();
+  }
+  return { ...deck, entries, markers, links, notes };
 }
 
 /** État initial à partir de la sauvegarde (la migration v1 se termine dans un effet). */
 function initialState(stored) {
   if (stored.v2) {
-    const decks = stored.v2.decks.map((d) => migrateAlternatives({ links: [], markers: [], entries: [], ...d }));
+    const decks = stored.v2.decks.map((d) => migrateAlternatives({ links: [], notes: {}, markers: [], entries: [], ...d }));
     const activeId = decks.some((d) => d.id === stored.v2.activeId) ? stored.v2.activeId : decks[0].id;
     return { decks, activeId, lang: stored.v2.lang, sort: stored.v2.sort };
   }
@@ -269,6 +280,7 @@ export function useDeck() {
           createdAt: d.createdAt,
           markers: d.markers,
           links: d.links,
+          notes: d.notes,
           entries: d.entries.map(({ cardId, oracleId, qty, board, markers, addedAt }) => ({ cardId, oracleId, qty, board, markers, addedAt })),
         })),
       };
@@ -317,7 +329,7 @@ export function useDeck() {
    * Import de cartes. options.markers / options.links : sections « Marqueurs » et « Alternatives »
    * de parseDeckText (facultatives).
    */
-  const importEntries = useCallback(async (entries, { replace = false, markers: markerDefs = [], links: linkDefs = [] } = {}) => {
+  const importEntries = useCallback(async (entries, { replace = false, markers: markerDefs = [], links: linkDefs = [], notes: noteDefs = [] } = {}) => {
     if (!entries.length) {
       setStatus({ type: "err", text: "Aucune carte reconnue dans la saisie." });
       return false;
@@ -339,16 +351,17 @@ export function useDeck() {
         if (c) for (const k of nameKeys(c)) if (!oracleByName.has(k)) oracleByName.set(k, e.oracleId);
       }
 
-      updateDeck(deckId, (d) => applyImport(d, { resolved, replace, markerDefs, linkDefs, oracleByName }));
+      updateDeck(deckId, (d) => applyImport(d, { resolved, replace, markerDefs, linkDefs, noteDefs, oracleByName }));
 
       const added = resolved.reduce((s, r) => s + r.qty, 0);
       const extras = [
         markerDefs.length || resolved.some((r) => r.markerLabels.length) ? "marqueurs" : null,
         linkDefs.length ? `${linkDefs.length} alternative(s)` : null,
+        noteDefs.length ? `${noteDefs.length} description(s)` : null,
       ].filter(Boolean);
       setStatus({
         type: "ok",
-        text: `${added} carte(s) ajoutée(s)${extras.length ? `, avec ${extras.join(" et ")}` : ""}.`,
+        text: `${added} carte(s) ajoutée(s)${extras.length ? `, avec ${extras.length > 1 ? `${extras.slice(0, -1).join(", ")} et ${extras.at(-1)}` : extras[0]}` : ""}.`,
         failed,
       });
       return failed.length === 0;
@@ -457,6 +470,17 @@ export function useDeck() {
     };
   }, [active]);
 
+  /* ----- Description libre d'une carte (propre au deck) ----- */
+
+  const setNote = useCallback((oracleId, text) => {
+    updateDeck(activeRef.current, (d) => {
+      const notes = { ...(d.notes || {}) };
+      if (text.trim()) notes[oracleId] = text.trim();
+      else delete notes[oracleId];
+      return { ...d, notes };
+    });
+  }, [updateDeck]);
+
   /* ----- Gestion des decks ----- */
 
   const switchDeck = useCallback((id) => { setActiveId(id); setStatus(null); }, []);
@@ -528,6 +552,8 @@ export function useDeck() {
     markers: active.markers,
     links: active.links || [],
     linksFor,
+    notes: active.notes || {},
+    setNote,
     cards, lang, sort, status, busy, translating, loadingCards,
     setLang, setSort, setStatus,
     importEntries, updateEntry, clear, displayCard, exportText,

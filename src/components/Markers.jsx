@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import CollapsiblePanel from "./CollapsiblePanel";
 
 /** Pastilles colorées des marqueurs d'une carte. */
@@ -30,6 +30,7 @@ export function MarkerToggles({ ids = [], markers, onToggle }) {
             className={`chip ${active ? "active" : ""}`}
             style={{ "--chip": m.color }}
             aria-pressed={active}
+            title={m.label}
             onClick={() => onToggle(m.id)}
           >
             <span className="dot" style={{ background: m.color }} />
@@ -44,11 +45,39 @@ export function MarkerToggles({ ids = [], markers, onToggle }) {
 /** Bouton qui ouvre un petit menu pour poser / retirer des marqueurs. */
 export function MarkerPicker({ ids, markers, onToggle }) {
   const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState(null); // position (fixe) du menu sous le bouton
   const ref = useRef(null);
+  const popRef = useRef(null);
+
+  // Menu en position fixe (échappe au défilement / rognage de la liste des cartes),
+  // placé sous le bouton et gardé dans l'écran ; il suit le bouton au défilement.
+  useLayoutEffect(() => {
+    if (!open) return;
+    const place = () => {
+      const r = ref.current.getBoundingClientRect();
+      const pop = popRef.current;
+      const w = pop?.offsetWidth || 0;
+      const h = pop?.offsetHeight || 0;
+      const left = Math.min(Math.max(8, r.left + r.width / 2 - w / 2), window.innerWidth - w - 8);
+      // Au-dessus du bouton s'il n'y a pas la place en dessous
+      const top = r.bottom + 6 + h > window.innerHeight ? Math.max(8, r.top - 6 - h) : r.bottom + 6;
+      setPos({ left, top });
+    };
+    place();
+    requestAnimationFrame(place); // seconde passe une fois la taille du menu connue
+    window.addEventListener("scroll", place, true);
+    window.addEventListener("resize", place);
+    return () => {
+      window.removeEventListener("scroll", place, true);
+      window.removeEventListener("resize", place);
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
-    const close = (e) => { if (!ref.current?.contains(e.target)) setOpen(false); };
+    const close = (e) => {
+      if (!ref.current?.contains(e.target) && !popRef.current?.contains(e.target)) setOpen(false);
+    };
     const esc = (e) => { if (e.key === "Escape") setOpen(false); };
     document.addEventListener("pointerdown", close);
     document.addEventListener("keydown", esc);
@@ -62,7 +91,11 @@ export function MarkerPicker({ ids, markers, onToggle }) {
     <div className="marker-picker" ref={ref}>
       <button type="button" onClick={() => setOpen((o) => !o)} title="Marqueurs" aria-expanded={open}>●</button>
       {open && (
-        <div className="marker-popover">
+        <div
+          className="marker-popover"
+          ref={popRef}
+          style={pos ? { left: pos.left, top: pos.top } : { visibility: "hidden" }}
+        >
           <MarkerToggles ids={ids} markers={markers} onToggle={onToggle} />
         </div>
       )}

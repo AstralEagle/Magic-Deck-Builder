@@ -70,6 +70,14 @@ export function buildList(entries, getName, extras = null) {
         .map((l) => `${extras.nameOf(l.a)} => ${extras.nameOf(l.b)}${l.note?.trim() ? ` : ${l.note.trim().replace(/\s*\n\s*/g, " ")}` : ""}`)
         .join("\n")}`);
     }
+
+    // Descriptions : retours à la ligne codés en « \n » pour tenir sur une ligne
+    const notes = Object.entries(extras.notes || {}).filter(([id, text]) => present.has(id) && text?.trim());
+    if (notes.length) {
+      blocks.push(`Descriptions\n${notes
+        .map(([id, text]) => `${extras.nameOf(id)} : ${text.trim().replace(/\\/g, "\\\\").replace(/\r?\n/g, "\\n")}`)
+        .join("\n")}`);
+    }
   }
   return blocks.join("\n\n");
 }

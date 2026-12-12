@@ -1,4 +1,5 @@
 import { useEffect, useId, useState } from "react";
+import { useInSheet } from "./Sheet";
 
 const STORAGE_PREFIX = "deckMagic.panel.";
 
@@ -32,6 +33,17 @@ export function Chevron() {
 export default function CollapsiblePanel({ id, title, className = "", defaultOpen = true, footer = null, children }) {
   const [open, setOpen] = useStoredToggle(id, defaultOpen);
   const contentId = useId();
+  const inSheet = useInSheet();
+
+  // Dans une pop-up (mobile), le titre est celui de la pop-up : contenu toujours visible
+  if (inSheet) {
+    return (
+      <section className={`panel in-sheet ${className}`}>
+        {children}
+        {footer}
+      </section>
+    );
+  }
 
   return (
     <section className={`panel collapsible ${open ? "is-open" : "is-closed"} ${className}`}>

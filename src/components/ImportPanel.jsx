@@ -75,8 +75,8 @@ export default function ImportPanel({ deck }) {
   }
 
   async function addBulk() {
-    const { entries, markers, links } = parseDeckText(bulk);
-    const ok = await importEntries(entries, { replace, markers, links });
+    const { entries, markers, links, notes } = parseDeckText(bulk);
+    const ok = await importEntries(entries, { replace, markers, links, notes });
     if (ok) setBulk("");
   }
 

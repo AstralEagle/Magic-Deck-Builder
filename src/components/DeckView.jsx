@@ -4,13 +4,18 @@ import CardTile from "./CardTile";
 import ExportMenu from "./ExportMenu";
 import FilterChip from "./FilterChip";
 import ManaText from "./ManaText";
+import Sheet from "./Sheet";
 
 const BOARDS = [
   ["main", "Deck principal"],
   ["side", "Réserve"],
 ];
 
-export default function DeckView({ deck, onOpen }) {
+/**
+ * mobile : recherche, filtres et export passent dans des pop-ups ouvertes par des boutons,
+ * avec un bouton « Ajouter » (onAdd) pour importer des cartes.
+ */
+export default function DeckView({ deck, onOpen, mobile = false, onAdd }) {
   const { deck: entries, cards, markers, sort, setSort, clear, exportText, setStatus, displayCard } = deck;
   const [search, setSearch] = useState("");
   const [markerFilter, setMarkerFilter] = useState([]); // ids de marqueurs, ou "none"
@@ -18,6 +23,7 @@ export default function DeckView({ deck, onOpen }) {
   const [colorFilter, setColorFilter] = useState([]); // codes WUBRG, ou "C" pour incolore
   const [colorExact, setColorExact] = useState(false);
   const [boardFilter, setBoardFilter] = useState("all"); // "all", "main" ou "side"
+  const [sheet, setSheet] = useState(null); // mobile : "filters" | "export"
 
   const toggleFilter = (id) =>
     setMarkerFilter((f) => (f.includes(id) ? f.filter((x) => x !== id) : [...f, id]));
@@ -79,6 +85,8 @@ export default function DeckView({ deck, onOpen }) {
   };
   const filtering = Boolean(query || activeFilter.length || activeTypes.length || colorFilter.length || activeBoard !== "all");
   const visibleTotals = { main: sum(visible, "main"), side: sum(visible, "side") };
+  const activeCount = [query, activeFilter.length, activeTypes.length, colorFilter.length, activeBoard !== "all"].filter(Boolean).length;
+  const visibleCount = visibleTotals.main + visibleTotals.side;
 
   async function copyList() {
     try {
@@ -93,47 +101,26 @@ export default function DeckView({ deck, onOpen }) {
     if (entries.length && confirm("Vider le deck ?")) clear();
   }
 
-  return (
-    <section className="panel deck">
-      <div className="deck-head">
-        <h2>
-          Deck{" "}
-          {known.length > 0 && (
-            <span className="count">
-              — {totals.main} cartes{totals.side ? ` + ${totals.side} en réserve` : ""}
-            </span>
-          )}
-        </h2>
-        <div className="deck-tools">
-          <select value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Trier par">
-            <option value="type">Grouper par type</option>
-            <option value="cmc">Grouper par coût</option>
-            <option value="none">Sans groupe</option>
-            <option value="added">Derniers ajouts</option>
-          </select>
-          <button type="button" className="ghost" onClick={copyList} disabled={!known.length}>Copier la liste</button>
-          <button type="button" className="ghost danger" onClick={confirmClear} disabled={!known.length}>Vider</button>
-        </div>
-      </div>
+  const searchInput = (
+    <input
+      type="search"
+      placeholder="Rechercher dans le deck (nom anglais ou traduit)"
+      value={search}
+      onChange={(e) => setSearch(e.target.value)}
+      aria-label="Rechercher une carte dans le deck"
+    />
+  );
 
-      {known.length > 0 && (
-      <div className="deck-filters">
-        <div className="search">
-          <input
-            type="search"
-            placeholder="Rechercher dans le deck (nom anglais ou traduit)"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            aria-label="Rechercher une carte dans le deck"
-          />
-          {filtering && (
-            <span className="muted small">
-              {visible.length} résultat{visible.length > 1 ? "s" : ""}
-            </span>
-          )}
-          <ExportMenu entries={visible} deck={deck} filtering={filtering} disabled={!visible.length} />
-        </div>
+  const sortSelect = (
+    <select value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Trier par">
+      <option value="type">Grouper par type</option>
+      <option value="cmc">Grouper par coût</option>
+      <option value="none">Sans groupe</option>
+      <option value="added">Derniers ajouts</option>
+    </select>
+  );
 
+  const filterChips = (
         <div className="filter-chips">
         {totals.side > 0 && (
           <FilterChip
@@ -256,6 +243,60 @@ export default function DeckView({ deck, onOpen }) {
           </button>
         )}
         </div>
+  );
+
+  return (
+    <section className="panel deck">
+      <div className="deck-head">
+        <h2>
+          Deck{" "}
+          {known.length > 0 && (
+            <span className="count">
+              — {totals.main} cartes{totals.side ? ` + ${totals.side} en réserve` : ""}
+            </span>
+          )}
+        </h2>
+        {!mobile && (
+          <div className="deck-tools">
+            {sortSelect}
+            <button type="button" className="ghost" onClick={copyList} disabled={!known.length}>Copier la liste</button>
+            <button type="button" className="ghost danger" onClick={confirmClear} disabled={!known.length}>Vider</button>
+          </div>
+        )}
+      </div>
+
+      {mobile && (
+        <>
+          <div className="mobile-actions">
+            <button type="button" className="ghost" onClick={() => setSheet("filters")} disabled={!known.length}>
+              Filtres{activeCount > 0 && <span className="badge">{activeCount}</span>}
+            </button>
+            <button type="button" className="ghost" onClick={() => setSheet("export")} disabled={!visible.length}>
+              Exporter
+            </button>
+            <button type="button" onClick={onAdd}>+ Ajouter</button>
+          </div>
+          {filtering && (
+            <p className="mobile-filter-info small muted">
+              {visible.length} résultat{visible.length > 1 ? "s" : ""}
+              <button type="button" className="link" onClick={() => { setSearch(""); resetFilters(); }}>Tout afficher</button>
+            </p>
+          )}
+        </>
+      )}
+
+      {!mobile && known.length > 0 && (
+      <div className="deck-filters">
+        <div className="search">
+          {searchInput}
+          {filtering && (
+            <span className="muted small">
+              {visible.length} résultat{visible.length > 1 ? "s" : ""}
+            </span>
+          )}
+          <ExportMenu entries={visible} deck={deck} filtering={filtering} disabled={!visible.length} />
+        </div>
+        {filterChips}
       </div>
       )}
 
@@ -286,6 +327,40 @@ export default function DeckView({ deck, onOpen }) {
         );
       })}
       </div>
+
+      {sheet === "filters" && (
+        <Sheet
+          title="Rechercher et filtrer"
+          onClose={() => setSheet(null)}
+          footer={
+            <button type="button" className="sheet-main" onClick={() => setSheet(null)}>
+              Voir {visibleCount} carte{visibleCount > 1 ? "s" : ""}
+            </button>
+          }
+        >
+          <div className="mobile-filters">
+            {searchInput}
+            <label className="mobile-sort">
+              <span className="muted small">Affichage</span>
+              {sortSelect}
+            </label>
+            {filterChips}
+          </div>
+        </Sheet>
+      )}
+
+      {sheet === "export" && (
+        <Sheet title={filtering ? "Exporter la sélection" : "Exporter le deck"} onClose={() => setSheet(null)}>
+          <ExportMenu
+            inline
+            entries={visible}
+            deck={deck}
+            filtering={filtering}
+            disabled={!visible.length}
+            onDone={() => setSheet(null)}
+          />
+        </Sheet>
+      )}
     </section>
   );
 }

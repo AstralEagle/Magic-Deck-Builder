@@ -12,12 +12,18 @@
  *
  *   Alternatives                                   <- section optionnelle : liaisons
  *   Lightning Bolt => Chain Lightning : description optionnelle   (Chain Lightning est une alternative de Lightning Bolt)
+ *
+ *   Descriptions                                   <- section optionnelle : description de chaque carte
+ *   Lightning Bolt : Ligne 1\nLigne 2             (« \n » = retour à la ligne, « \\ » = barre oblique inverse)
  */
 
 const BOARD_SIDE = /^(sideboard|side|sb|réserve|reserve)\s*:?$/i;
 const BOARD_MAIN = /^(deck|main|maindeck|main deck|commander|commandant|companion)\s*:?$/i;
 const SECTION_MARKERS = /^(marqueurs|markers)\s*:?$/i;
 const SECTION_LINKS = /^alternatives\s*:?$/i;
+const SECTION_NOTES = /^(descriptions|notes)\s*:?$/i;
+
+const decodeNote = (text) => text.replace(/\\(\\|n)/g, (_, c) => (c === "n" ? "\n" : "\\"));
 
 const cleanName = (name) => name
   .replace(/\s+\*[A-Z]+\*\s*$/i, "")                     // *F* (foil)
@@ -30,11 +36,13 @@ const cleanName = (name) => name
  *  - entries : [{ name, qty, board, markerLabels: [] }]
  *  - markers : [{ label, color }]
  *  - links   : [{ a: nom, b: nom, note }]
+ *  - notes   : [{ name, text }]
  */
 export function parseDeckText(text) {
   const entries = [];
   const markers = [];
   const links = [];
+  const notes = [];
   let section = "cards";
   let board = "main";
 
@@ -44,6 +52,7 @@ export function parseDeckText(text) {
 
     if (SECTION_MARKERS.test(line)) { section = "markers"; continue; }
     if (SECTION_LINKS.test(line)) { section = "links"; continue; }
+    if (SECTION_NOTES.test(line)) { section = "notes"; continue; }
     if (BOARD_SIDE.test(line)) { section = "cards"; board = "side"; continue; }
     if (BOARD_MAIN.test(line)) { section = "cards"; board = "main"; continue; }
 
@@ -58,6 +67,13 @@ export function parseDeckText(text) {
       // "Carte A => Carte B : description" (B est une alternative de A ; "<>" accepté aussi)
       const m = line.match(/^(.+?)\s*(?:=>|<>)\s*(.+?)(?:\s+:\s*(.*))?$/);
       if (m) links.push({ a: cleanName(m[1]), b: cleanName(m[2]), note: (m[3] || "").trim() });
+      continue;
+    }
+
+    if (section === "notes") {
+      // "Carte : description"
+      const m = line.match(/^(.+?)\s+:\s*(.*)$/);
+      if (m && m[2].trim()) notes.push({ name: cleanName(m[1]), text: decodeNote(m[2].trim()) });
       continue;
     }
 
@@ -80,7 +96,7 @@ export function parseDeckText(text) {
     line = cleanName(line);
     if (line && qty > 0) entries.push({ name: line, qty, board: lineBoard, markerLabels });
   }
-  return { entries, markers, links };
+  return { entries, markers, links, notes };
 }
 
 /** Uniquement les cartes : [{ name, qty, board, markerLabels }]. */
