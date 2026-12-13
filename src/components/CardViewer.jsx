@@ -9,15 +9,55 @@ import Tabs from "./Tabs";
  * puis des onglets. L'onglet « Détails » est intégré ; les autres arrivent par `extraTabs`
  * ([{ id, label, render }]) — il suffit d'en ajouter pour créer un nouvel onglet.
  */
-export default function CardViewer({ card, english, entry, markers, onToggleMarker, onMove, onClose, extraTabs = [] }) {
+/*
+ * quickMarkers : marqueurs proposés directement sur l'image (les plus utilisés) ;
+ *   bureau : au survol de l'image, avec leur nom ; mobile : pastilles à côté de l'image.
+ * nav : { index, total, onPrev, onNext } pour passer d'une carte à l'autre sans fermer
+ *   (boutons, flèches du clavier, glissement du doigt sur l'image).
+ */
+export default function CardViewer({ card, english, entry, markers, onToggleMarker, onMove, onClose, extraTabs = [], quickMarkers = [], nav = null }) {
   const ref = useRef(null);
   const [faceIndex, setFaceIndex] = useState(0);
-  const [tab, setTab] = useState("details"); // chaque ouverture commence sur « Détails »
+  const [tab, setTab] = useState("details"); // chaque ouverture commence sur « Détails » ; gardé en naviguant
+  const touch = useRef(null);
 
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog.open) dialog.showModal();
   }, []);
+
+  // Nouvelle carte (navigation) : on revient sur la face avant
+  useEffect(() => setFaceIndex(0), [card.id]);
+
+  const canPrev = nav && nav.index > 0;
+  const canNext = nav && nav.index < nav.total - 1;
+
+  // Flèches gauche / droite (sauf dans un champ de saisie ou sur les onglets, qui les utilisent déjà)
+  useEffect(() => {
+    if (!nav) return;
+    const onKey = (e) => {
+      if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
+      if (e.target.closest?.("input, textarea, select, [role='tablist'], [contenteditable='true']")) return;
+      if (e.key === "ArrowLeft" && canPrev) { e.preventDefault(); nav.onPrev(); }
+      if (e.key === "ArrowRight" && canNext) { e.preventDefault(); nav.onNext(); }
+    };
+    const dialog = ref.current;
+    dialog.addEventListener("keydown", onKey);
+    return () => dialog.removeEventListener("keydown", onKey);
+  }, [nav, canPrev, canNext]);
+
+  // Glissement horizontal sur l'image (mobile)
+  const onTouchStart = (e) => { const t = e.touches[0]; touch.current = { x: t.clientX, y: t.clientY }; };
+  const onTouchEnd = (e) => {
+    const start = touch.current;
+    touch.current = null;
+    if (!start || !nav) return;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - start.x;
+    if (Math.abs(dx) < 50 || Math.abs(dx) < Math.abs(t.clientY - start.y) * 1.5) return;
+    if (dx < 0 && canNext) nav.onNext();
+    if (dx > 0 && canPrev) nav.onPrev();
+  };
 
   const images = faceImages(card, "large");
   const faces = card.card_faces && !card.image_uris ? card.card_faces : null;
@@ -72,7 +112,38 @@ export default function CardViewer({ card, english, entry, markers, onToggleMark
       onClick={(e) => e.target === e.currentTarget && ref.current.close()}
     >
       <div className="viewer-body">
-        <img className="viewer-img" src={images[faceIndex] || images[0]} alt={title} />
+        <div className="viewer-media" onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
+          <div className="viewer-img-wrap">
+            <img className="viewer-img" src={images[faceIndex] || images[0]} alt={title} />
+            {nav && (
+              <>
+                <button type="button" className="viewer-arrow prev" onClick={nav.onPrev} disabled={!canPrev} aria-label="Carte précédente" title="Carte précédente (←)">‹</button>
+                <button type="button" className="viewer-arrow next" onClick={nav.onNext} disabled={!canNext} aria-label="Carte suivante" title="Carte suivante (→)">›</button>
+              </>
+            )}
+          </div>
+          {entry && quickMarkers.length > 0 && (
+            <div className="quick-markers" role="group" aria-label="Marqueurs rapides">
+              {quickMarkers.map((m) => {
+                const on = entry.markers?.includes(m.id);
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    className={`quick-marker ${on ? "on" : ""}`}
+                    style={{ "--chip": m.color }}
+                    aria-pressed={on}
+                    title={on ? `Retirer « ${m.label} »` : `Poser « ${m.label} »`}
+                    onClick={() => onToggleMarker(m.id)}
+                  >
+                    <span className="dot" style={{ background: on ? m.color : "transparent", borderColor: m.color }} />
+                    <span className="quick-marker-label">{m.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
         <div className="viewer-info">
           <header className="viewer-head">
             <h3>{title} <span className="preview-cost"><ManaText text={face.mana_cost || card.mana_cost} /></span></h3>
@@ -82,6 +153,13 @@ export default function CardViewer({ card, english, entry, markers, onToggleMark
           <Tabs tabs={tabs} active={activeTab} onChange={setTab} className="viewer-tabs" />
 
           <div className="viewer-actions">
+            {nav && (
+              <span className="viewer-nav">
+                <button type="button" className="ghost icon" onClick={nav.onPrev} disabled={!canPrev} aria-label="Carte précédente">‹</button>
+                <span className="muted small">{nav.index + 1} / {nav.total}</span>
+                <button type="button" className="ghost icon" onClick={nav.onNext} disabled={!canNext} aria-label="Carte suivante">›</button>
+              </span>
+            )}
             {images.length > 1 && (
               <button type="button" className="ghost flip" onClick={() => setFaceIndex((i) => (i + 1) % images.length)}>
                 Retourner

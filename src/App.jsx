@@ -26,7 +26,7 @@ const MOBILE_PANELS = [
 
 export default function App() {
   const deck = useDeck();
-  const [viewing, setViewing] = useState(null); // { oracleId, board } affiché en grand
+  const [viewing, setViewing] = useState(null); // { oracleId, board, nav?: [clés] } affiché en grand
   const [viewingToken, setViewingToken] = useState(null); // { card, english } d'un jeton affiché
   const headerRef = useRef(null);
   const mobile = useIsMobile();
@@ -48,7 +48,28 @@ export default function App() {
   // Entrée à jour (quantité / marqueurs peuvent changer pendant l'affichage)
   const viewed = viewing && deck.deck.find((e) => e.oracleId === viewing.oracleId && e.board === viewing.board);
 
-  const openCard = (e) => setViewing({ oracleId: e.oracleId, board: e.board });
+  // nav : clés `${oracleId}|${board}` des cartes affichées, pour passer à la précédente / suivante
+  const openCard = (e, nav = null) => setViewing({ oracleId: e.oracleId, board: e.board, nav });
+
+  const viewKey = viewing && `${viewing.oracleId}|${viewing.board}`;
+  const navList = viewing?.nav?.filter((k) => deck.deck.some((e) => `${e.oracleId}|${e.board}` === k)) || null;
+  const navIndex = navList ? navList.indexOf(viewKey) : -1;
+  const goTo = (i) => {
+    const [oracleId, board] = navList[i].split("|");
+    setViewing((v) => ({ ...v, oracleId, board }));
+  };
+  const viewerNav = navIndex >= 0 && navList.length > 1
+    ? { index: navIndex, total: navList.length, onPrev: () => goTo(navIndex - 1), onNext: () => goTo(navIndex + 1) }
+    : null;
+
+  // Les 5 marqueurs les plus utilisés du deck (à égalité : ordre de création), pour la vue agrandie
+  const markerUse = new Map();
+  for (const e of deck.deck) for (const id of e.markers || []) markerUse.set(id, (markerUse.get(id) || 0) + 1);
+  const quickMarkers = deck.markers
+    .map((m, i) => ({ m, i, n: markerUse.get(m.id) || 0 }))
+    .sort((a, b) => b.n - a.n || a.i - b.i)
+    .slice(0, 5)
+    .map((x) => x.m);
 
   const langSelect = (
     <div className="lang">
@@ -148,6 +169,7 @@ export default function App() {
               {viewSwitch}
             </div>
             <DeckSwitcher deck={deck} />
+            <DeckCount deck={deck} />
             {langSelect}
           </div>
           <nav className="menu-list" aria-label="Outils">
@@ -180,7 +202,6 @@ export default function App() {
 
       {viewed && (
         <CardViewer
-          key={viewed.oracleId}
           card={deck.displayCard(viewed.oracleId).card}
           english={deck.cards[viewed.oracleId]}
           entry={viewed}
@@ -189,8 +210,16 @@ export default function App() {
           onMove={(board) => {
             // Si la carte est déjà dans l'autre emplacement, les exemplaires sont fusionnés
             deck.updateEntry(viewed.oracleId, viewed.board, "move");
-            setViewing({ oracleId: viewed.oracleId, board });
+            // La carte change de clé : on la remplace dans la liste de navigation
+            const newKey = `${viewed.oracleId}|${board}`;
+            setViewing((v) => ({
+              ...v,
+              board,
+              nav: v.nav?.includes(newKey) ? v.nav.filter((k) => k !== viewKey) : v.nav?.map((k) => (k === viewKey ? newKey : k)),
+            }));
           }}
+          quickMarkers={quickMarkers}
+          nav={viewerNav}
           onClose={() => setViewing(null)}
           extraTabs={[
             {
@@ -203,16 +232,17 @@ export default function App() {
                   )}
                 </>
               ),
-              render: () => <Description deck={deck} oracleId={viewed.oracleId} />,
+              render: () => <Description key={viewed.oracleId} deck={deck} oracleId={viewed.oracleId} />,
             },
             {
               id: "alternatives",
               label: `Alternatives (${deck.linksFor(viewed.oracleId).to.length})`,
               render: () => (
                 <Alternatives
+                  key={viewed.oracleId}
                   deck={deck}
                   oracleId={viewed.oracleId}
-                  onOpenCard={(e) => setViewing({ oracleId: e.oracleId, board: e.board })}
+                  onOpenCard={(e) => setViewing((v) => ({ ...v, oracleId: e.oracleId, board: e.board }))}
                 />
               ),
             },
@@ -239,6 +269,21 @@ export default function App() {
         />
       )}
     </>
+  );
+}
+
+/** Nombre de cartes du deck (et de la version) affichée, pour le menu mobile. */
+function DeckCount({ deck }) {
+  const count = (board) => deck.deck.filter((e) => e.board === board).reduce((s, e) => s + e.qty, 0);
+  const main = count("main");
+  const side = count("side");
+  const version = deck.versions.find((v) => v.id === deck.activeVersion);
+  return (
+    <p className="menu-count">
+      <strong>{main}</strong> carte{main > 1 ? "s" : ""} dans le deck
+      {side > 0 && <> · <strong>{side}</strong> en réserve</>}
+      {version && <span className="muted"> ({version.name})</span>}
+    </p>
   );
 }
 

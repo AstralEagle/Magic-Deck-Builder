@@ -905,3 +905,89 @@ dialog.sheet {
   .selection-move { width: 100%; }
   .selection-move button { flex: 1; }
 }
+
+/* ----- Versions du deck ----- */
+.version-switcher { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.version-switcher select { max-width: 200px; min-width: 0; }
+.version-switcher button.icon { padding: 4px 9px; }
+.version-new { padding: 4px 10px; font-size: .85rem; }
+@media (max-width: 760px) {
+  .version-switcher { order: 3; flex-basis: 100%; }
+  .version-switcher select { flex: 1; max-width: none; }
+}
+
+/* ----- En-tête de la liste du deck (mobile) ----- */
+.mobile-head {
+  display: grid; grid-template-columns: 1fr auto; align-items: center;
+  gap: 6px 8px; margin-bottom: 8px;
+}
+.mobile-title { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.mobile-title h2 { margin: 0; font-size: 1.05rem; }
+.mobile-title .count { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mobile-head-tools { display: flex; gap: 6px; }
+.mobile-head-tools button.icon { min-width: 38px; height: 34px; padding: 0 10px; font-size: 1.05rem; }
+.mobile-head-tools button.active { border-color: var(--accent); color: var(--accent); font-size: .85rem; }
+
+.version-menu { display: grid; gap: 12px; }
+.version-menu p { margin: 0; }
+.version-menu .menu-item.active span:first-child { color: var(--accent); font-weight: 600; }
+.version-menu-actions { display: grid; gap: 8px; }
+.version-menu-actions button { padding: 10px; }
+.version-menu .menu-item span:last-child { font-size: .8rem; }
+.mobile-title { flex-direction: column; align-items: flex-start; gap: 0; }
+.mobile-title h2 { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mobile-version { color: var(--accent); max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.menu-count { margin: 0; }
+
+/* ----- Vue agrandie : marqueurs rapides et navigation ----- */
+.viewer-media { position: relative; min-width: 0; min-height: 0; }
+.viewer-img-wrap { position: relative; }
+.viewer-arrow {
+  position: absolute; top: 50%; transform: translateY(-50%);
+  width: 36px; height: 56px; padding: 0; border-radius: 8px;
+  background: rgba(0,0,0,.55); color: #fff; border: none;
+  font-size: 1.8rem; line-height: 1; opacity: 0; transition: opacity .15s;
+}
+.viewer-arrow.prev { left: 6px; }
+.viewer-arrow.next { right: 6px; }
+.viewer-arrow:disabled { display: none; }
+.viewer-media:hover .viewer-arrow, .viewer-arrow:focus-visible { opacity: 1; }
+.viewer-nav { display: inline-flex; align-items: center; gap: 4px; margin-right: auto; }
+.viewer-nav button.icon { font-size: 1.2rem; padding: 0 10px; line-height: 1.5; }
+.viewer-nav + .flip { margin-right: 0; }
+
+.quick-marker {
+  display: inline-flex; align-items: center; gap: 6px;
+  background: rgba(20,22,28,.85); color: #fff;
+  border: 1px solid color-mix(in srgb, var(--chip) 70%, transparent);
+  border-radius: 999px; padding: 3px 10px 3px 6px; font-size: .8rem; font-weight: 500;
+}
+.quick-marker.on { background: color-mix(in srgb, var(--chip) 45%, rgba(20,22,28,.9)); }
+.quick-marker:hover { filter: brightness(1.15); }
+.quick-marker .dot { width: 12px; height: 12px; border-width: 2px; }
+
+/* Grand écran : noms des marqueurs sur l'image (à la souris : seulement au survol) */
+@media (min-width: 701px) {
+  .quick-markers {
+    position: absolute; left: 8px; bottom: 8px; max-width: calc(100% - 16px);
+    display: flex; flex-direction: column; align-items: flex-start; gap: 5px;
+  }
+}
+@media (hover: hover) and (min-width: 701px) {
+  .quick-markers { opacity: 0; pointer-events: none; transition: opacity .15s; }
+  .viewer-media:hover .quick-markers, .quick-markers:focus-within { opacity: 1; pointer-events: auto; }
+}
+@media (hover: none) { .viewer-arrow { opacity: 1; } }
+
+/* Mobile : seulement les pastilles, à côté de l'image */
+@media (max-width: 700px) {
+  .viewer-media { display: flex; justify-content: center; align-items: center; gap: 10px; height: 100%; }
+  .viewer-img-wrap { height: 100%; }
+  .viewer-media .viewer-img { height: 100%; width: auto; }
+  .viewer-arrow { display: none; }
+  .quick-markers { display: flex; flex-direction: column; gap: 10px; flex: none; }
+  .quick-marker { padding: 6px; background: transparent; border: none; }
+  .quick-marker .dot { width: 22px; height: 22px; border-width: 3px; }
+  .quick-marker.on .dot { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--chip); }
+  .quick-marker-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+}

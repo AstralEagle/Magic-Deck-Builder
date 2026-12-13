@@ -7,6 +7,7 @@ import CreatureTypeChip, { countCreatureTypes, matchesCreatureTypes } from "./Cr
 import FilterChip from "./FilterChip";
 import NumFilter, { EMPTY_NUM, numSummary, numTarget } from "./NumFilter";
 import SelectionBar from "./SelectionBar";
+import VersionSwitcher, { VersionMenu } from "./VersionSwitcher";
 import Sheet from "./Sheet";
 
 const BOARDS = [
@@ -29,7 +30,7 @@ export default function DeckView({ deck, onOpen, mobile = false, onAdd, viewSwit
   const [powerFilter, setPowerFilter] = useState(EMPTY_NUM); // force
   const [toughFilter, setToughFilter] = useState(EMPTY_NUM); // endurance
   const [creatureFilter, setCreatureFilter] = useState([]); // types de créature (Elf, Zombie…)
-  const [sheet, setSheet] = useState(null); // mobile : "filters" | "export"
+  const [sheet, setSheet] = useState(null); // mobile : "filters" | "export" | "versions"
   const [selecting, setSelecting] = useState(false); // mode sélection multiple
   const [selection, setSelection] = useState(() => new Set()); // clés `${oracleId}|${board}`
 
@@ -103,6 +104,10 @@ export default function DeckView({ deck, onOpen, mobile = false, onAdd, viewSwit
     setToughFilter(EMPTY_NUM);
   };
   const filtering = Boolean(query || chipFiltering);
+  // Ordre d'affichage (emplacement, groupe, tri) : sert à naviguer entre les cartes dans la vue agrandie
+  const displayed = BOARDS.flatMap(([board]) =>
+    groupEntries(visible.filter((e) => e.board === board), cards, sort).flatMap((g) => g.list));
+  const openCard = (e) => onOpen(e, displayed.map((x) => `${x.oracleId}|${x.board}`));
   const visibleTotals = { main: sum(visible, "main"), side: sum(visible, "side") };
   const activeCount = [query, activeFilter.length, activeTypes.length, colorFilterActive(colorFilter), activeBoard !== "all", cmcTarget != null, ptActive, activeCreatures.length].filter(Boolean).length;
   const visibleCount = visibleTotals.main + visibleTotals.side;
@@ -299,6 +304,35 @@ export default function DeckView({ deck, onOpen, mobile = false, onAdd, viewSwit
 
   return (
     <section className="panel deck">
+      {mobile ? (
+        <div className="deck-head mobile-head">
+          {/* Nom du deck et version ; le nombre de cartes est dans le menu burger */}
+          <div className="mobile-title">
+            <h2 title={deck.activeName}>{deck.activeName}</h2>
+            {deck.activeVersion && (
+              <span className="mobile-version small" title="Version">
+                {deck.versions.find((v) => v.id === deck.activeVersion)?.name}
+              </span>
+            )}
+          </div>
+          <div className="mobile-head-tools">
+            <button
+              type="button"
+              className={`ghost icon ${selecting ? "active" : ""}`}
+              aria-pressed={selecting}
+              onClick={() => (selecting ? stopSelecting() : setSelecting(true))}
+              disabled={!known.length}
+              aria-label={selecting ? "Terminer la sélection" : "Sélectionner plusieurs cartes"}
+              title={selecting ? "Terminer la sélection" : "Sélectionner plusieurs cartes"}
+            >
+              {selecting ? "Terminer" : "☑"}
+            </button>
+            <button type="button" className="ghost icon" onClick={() => setSheet("versions")} aria-label="Versions du deck" title="Versions du deck">
+              ⋯
+            </button>
+          </div>
+        </div>
+      ) : (
       <div className="deck-head">
         {viewSwitch}
         <h2>
@@ -309,7 +343,7 @@ export default function DeckView({ deck, onOpen, mobile = false, onAdd, viewSwit
             </span>
           )}
         </h2>
-        {mobile && selectButton}
+        <VersionSwitcher deck={deck} />
         {!mobile && (
           <div className="deck-tools">
             {selectButton}
@@ -319,6 +353,7 @@ export default function DeckView({ deck, onOpen, mobile = false, onAdd, viewSwit
           </div>
         )}
       </div>
+      )}
 
       {mobile && (
         <>
@@ -377,7 +412,7 @@ export default function DeckView({ deck, onOpen, mobile = false, onAdd, viewSwit
                       key={keyOf(e)}
                       entry={e}
                       deck={deck}
-                      onOpen={onOpen}
+                      onOpen={openCard}
                       selecting={selecting}
                       selected={selection.has(keyOf(e))}
                       onSelect={toggleSelect}
@@ -421,6 +456,12 @@ export default function DeckView({ deck, onOpen, mobile = false, onAdd, viewSwit
             </label>
             {filterChips}
           </div>
+        </Sheet>
+      )}
+
+      {sheet === "versions" && (
+        <Sheet title="Versions du deck" onClose={() => setSheet(null)}>
+          <VersionMenu deck={deck} onDone={() => setSheet(null)} />
         </Sheet>
       )}
 

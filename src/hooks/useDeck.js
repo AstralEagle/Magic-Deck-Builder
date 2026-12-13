@@ -11,7 +11,11 @@ import { hasImage, isTranslated, nameKeys, norm } from "../lib/cards";
  *     entries: [{ cardId, oracleId, qty, board: "main" | "side", markers: [markerId], addedAt }],
  *     markers: [{ id, color, label }],
  *     links: [{ id, a: oracleId, b: oracleId, note }],  // alternatives, sens unique : a a pour alternative b
- *     notes: { [oracleId]: texte }                      // description libre de chaque carte
+ *     notes: { [oracleId]: texte },                     // description libre de chaque carte
+ *     versions: [{ id, name, alloc: { [oracleId]: qtéDansLeDeck } }], activeVersion
+ *       // Versions : toutes partagent les cartes (deck + réserve = le « pool ») ;
+ *       // chacune garde seulement combien d'exemplaires de chaque carte sont dans le deck principal.
+ *       // `entries` reflète toujours la version active ; l'alloc des autres est stockée.
  *   }]
  * }
  * L'ancienne sauvegarde (LEGACY_KEY, un seul deck) est migrée au premier chargement
@@ -53,6 +57,44 @@ function readStorage() {
     if (v1) return { v1 };
   } catch { /* ignore */ }
   return {};
+}
+
+/** Répartition deck principal d'une liste d'entrées : oracleId -> exemplaires dans le deck. */
+function allocOf(entries) {
+  const alloc = {};
+  for (const e of entries) if (e.board === "main") alloc[e.oracleId] = (alloc[e.oracleId] || 0) + e.qty;
+  return alloc;
+}
+
+/**
+ * Reconstruit les entrées pour une version : mêmes cartes et mêmes totaux (le pool),
+ * `alloc[oracleId]` exemplaires dans le deck (au plus le total), le reste en réserve.
+ * Les marqueurs suivent la carte : ceux de ses exemplaires (deck et réserve) sont réunis.
+ */
+function applyAlloc(entries, alloc) {
+  const pool = new Map();
+  for (const e of entries) {
+    const p = pool.get(e.oracleId) || { cardId: e.cardId, total: 0, addedAt: e.addedAt, markers: [] };
+    p.total += e.qty;
+    if ((e.addedAt ?? 0) > (p.addedAt ?? 0)) p.addedAt = e.addedAt;
+    p.markers = union(p.markers, e.markers);
+    pool.set(e.oracleId, p);
+  }
+  const out = [];
+  for (const [oracleId, p] of pool) {
+    const main = Math.min(alloc[oracleId] || 0, p.total);
+    const base = { oracleId, cardId: p.cardId, addedAt: p.addedAt };
+    if (main) out.push({ ...base, board: "main", qty: main, markers: [...p.markers] });
+    if (p.total - main) out.push({ ...base, board: "side", qty: p.total - main, markers: [...p.markers] });
+  }
+  return out;
+}
+
+/** Exemplaires dans le deck principal pour une alloc, bornés par le pool actuel. */
+function applyAllocCount(entries, alloc) {
+  const totals = {};
+  for (const e of entries) totals[e.oracleId] = (totals[e.oracleId] || 0) + e.qty;
+  return Object.fromEntries(Object.entries(totals).map(([id, t]) => [id, Math.min(alloc[id] || 0, t)]));
 }
 
 /** Retire les liaisons et descriptions des cartes qui ne sont plus dans le deck (ni deck, ni réserve). */
@@ -281,6 +323,8 @@ export function useDeck() {
           markers: d.markers,
           links: d.links,
           notes: d.notes,
+          versions: d.versions,
+          activeVersion: d.activeVersion,
           entries: d.entries.map(({ cardId, oracleId, qty, board, markers, addedAt }) => ({ cardId, oracleId, qty, board, markers, addedAt })),
         })),
       };
@@ -522,6 +566,55 @@ export function useDeck() {
     });
   }, [updateDeck]);
 
+  /* ----- Versions du deck actif (même pool de cartes, répartition deck / réserve propre) ----- */
+
+  /** Crée une version à partir de la répartition actuelle et passe dessus. */
+  const createVersion = useCallback((name) => {
+    updateDeck(activeRef.current, (d) => {
+      const alloc = allocOf(d.entries);
+      let versions = d.versions || [];
+      // Première version : la répartition actuelle devient « Version 1 »
+      if (!versions.length) versions = [{ id: newId("v"), name: "Version 1", alloc }];
+      else versions = versions.map((v) => (v.id === d.activeVersion ? { ...v, alloc } : v));
+      const v = { id: newId("v"), name: name?.trim() || `Version ${versions.length + 1}`, alloc: { ...alloc } };
+      return { ...d, versions: [...versions, v], activeVersion: v.id };
+    });
+  }, [updateDeck]);
+
+  const switchVersion = useCallback((id) => {
+    updateDeck(activeRef.current, (d) => {
+      if (id === d.activeVersion) return d;
+      const target = (d.versions || []).find((v) => v.id === id);
+      if (!target) return d;
+      const alloc = allocOf(d.entries);
+      return {
+        ...d,
+        versions: d.versions.map((v) => (v.id === d.activeVersion ? { ...v, alloc } : v)),
+        activeVersion: id,
+        entries: applyAlloc(d.entries, target.alloc),
+      };
+    });
+  }, [updateDeck]);
+
+  const renameVersion = useCallback((id, name) => {
+    if (!name?.trim()) return;
+    updateDeck(activeRef.current, (d) => ({
+      ...d,
+      versions: (d.versions || []).map((v) => (v.id === id ? { ...v, name: name.trim() } : v)),
+    }));
+  }, [updateDeck]);
+
+  /** Supprime une version (les cartes restent). Supprimer l'active bascule sur une autre ; la dernière fait revenir au deck simple. */
+  const deleteVersion = useCallback((id) => {
+    updateDeck(activeRef.current, (d) => {
+      const versions = (d.versions || []).filter((v) => v.id !== id);
+      if (versions.length <= 1) return { ...d, versions: [], activeVersion: null };
+      if (id !== d.activeVersion) return { ...d, versions };
+      const next = versions[0];
+      return { ...d, versions, activeVersion: next.id, entries: applyAlloc(d.entries, next.alloc) };
+    });
+  }, [updateDeck]);
+
   /* ----- Gestion des decks ----- */
 
   const switchDeck = useCallback((id) => { setActiveId(id); setStatus(null); }, []);
@@ -605,5 +698,16 @@ export function useDeck() {
     activeId: active.id,
     activeName: active.name,
     switchDeck, createDeck, duplicateDeck, renameDeck, deleteDeck,
+    // Versions du deck actif
+    versions: (active.versions || []).map((v) => ({
+      id: v.id,
+      name: v.name,
+      // Nombre de cartes dans le deck principal (version active : en direct)
+      main: v.id === active.activeVersion
+        ? active.entries.filter((e) => e.board === "main").reduce((s, e) => s + e.qty, 0)
+        : Object.values(applyAllocCount(active.entries, v.alloc)).reduce((s, n) => s + n, 0),
+    })),
+    activeVersion: active.activeVersion || null,
+    createVersion, switchVersion, renameVersion, deleteVersion,
   };
 }
