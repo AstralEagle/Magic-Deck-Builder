@@ -80,20 +80,6 @@ export default function CardViewer({ card, english, entry, markers, onToggleMark
           {/* Pas d'emplacement ni de marqueurs pour une carte hors deck (ex. jeton) */}
           {entry && (
             <>
-              <h4 className="group-title">Emplacement</h4>
-              <div className="segmented" role="group" aria-label="Emplacement de la carte">
-                {[["main", "Deck principal"], ["side", "Réserve"]].map(([board, label]) => (
-                  <button
-                    key={board}
-                    type="button"
-                    className={entry.board === board ? "active" : ""}
-                    aria-pressed={entry.board === board}
-                    onClick={() => entry.board !== board && onMove?.(board)}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
               <h4 className="group-title">Marqueurs</h4>
               <MarkerToggles ids={entry.markers} markers={markers} onToggle={onToggleMarker} />
             </>
@@ -113,6 +99,8 @@ export default function CardViewer({ card, english, entry, markers, onToggleMark
     >
       <div className="viewer-body">
         <div className="viewer-media" onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
+          {/* Emplacement : sur l'image au survol (bureau), à gauche de l'image (mobile) */}
+          {entry && onMove && <BoardToggle entry={entry} onMove={onMove} />}
           <div className="viewer-img-wrap">
             <img className="viewer-img" src={images[faceIndex] || images[0]} alt={title} />
             {nav && (
@@ -171,5 +159,47 @@ export default function CardViewer({ card, english, entry, markers, onToggleMark
         </div>
       </div>
     </dialog>
+  );
+}
+
+const BOARD_ICONS = {
+  // Pile de cartes
+  main: (
+    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+      <rect x="8" y="3" width="11" height="15" rx="2" fill="none" stroke="currentColor" strokeWidth="1.8" />
+      <path d="M5 7.5v11a2 2 0 0 0 2 2h8.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+    </svg>
+  ),
+  // Boîte de rangement
+  side: (
+    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+      <rect x="3" y="4" width="18" height="5" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.8" />
+      <path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 13h4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+    </svg>
+  ),
+};
+
+/** Deck / Réserve : l'emplacement actuel est mis en avant, l'autre déplace la carte. */
+function BoardToggle({ entry, onMove }) {
+  const copies = entry.qty > 1 ? `les ${entry.qty} exemplaires` : "la carte";
+  return (
+    <div className="board-toggle" role="group" aria-label="Emplacement de la carte">
+      {[["main", "Deck"], ["side", "Réserve"]].map(([board, label]) => {
+        const here = entry.board === board;
+        return (
+          <button
+            key={board}
+            type="button"
+            className={here ? "here" : ""}
+            aria-pressed={here}
+            title={here ? `Dans ${board === "main" ? "le deck" : "la réserve"}` : `Déplacer ${copies} ${board === "main" ? "dans le deck" : "en réserve"}`}
+            onClick={() => !here && onMove(board)}
+          >
+            {BOARD_ICONS[board]}
+            <span>{label}</span>
+          </button>
+        );
+      })}
+    </div>
   );
 }

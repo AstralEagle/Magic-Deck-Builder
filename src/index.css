@@ -985,11 +985,21 @@ dialog.sheet {
   .viewer-img-wrap { height: 100%; }
   .viewer-media .viewer-img { height: 100%; width: auto; }
   .viewer-arrow { display: none; }
-  .quick-markers { display: flex; flex-direction: column; gap: 10px; flex: none; }
-  .quick-marker { padding: 6px; background: transparent; border: none; }
-  .quick-marker .dot { width: 22px; height: 22px; border-width: 3px; }
-  .quick-marker.on .dot { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--chip); }
-  .quick-marker-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  /* Même colonne que Deck / Réserve : pastille au-dessus du nom */
+  .quick-markers {
+    display: flex; flex-direction: column; gap: 4px; flex: none;
+    padding: 4px; border-radius: 14px; background: var(--panel-2);
+  }
+  .quick-marker {
+    flex-direction: column; gap: 3px; width: 60px; padding: 6px 4px;
+    background: transparent; border: none; border-radius: 10px; color: #c9ccd3;
+  }
+  .quick-marker.on { background: color-mix(in srgb, var(--chip) 30%, transparent); color: #fff; }
+  .quick-marker .dot { width: 18px; height: 18px; border-width: 3px; }
+  .quick-marker-label {
+    max-width: 100%; font-size: .68rem; line-height: 1.2;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
 }
 
 /* ----- Synchronisation (Gist GitHub) ----- */
@@ -1002,3 +1012,25 @@ dialog.sheet {
 .sync-decks li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .sync-deck-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sync-decks .segmented button { padding: 4px 10px; font-size: .8rem; }
+/* Emplacement (Deck / Réserve) dans la vue agrandie : même style que les marqueurs rapides */
+.board-toggle { display: flex; gap: 2px; padding: 3px; border-radius: 999px; background: rgba(20,22,28,.88); }
+.board-toggle button {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 4px 12px 4px 9px; border: none; border-radius: 999px;
+  background: transparent; color: #c9ccd3; font-size: .8rem; font-weight: 500;
+}
+.board-toggle button:hover { filter: none; color: #fff; background: rgba(255,255,255,.08); }
+.board-toggle button.here { background: var(--accent); color: #1a1407; font-weight: 600; cursor: default; }
+@media (min-width: 701px) {
+  .board-toggle { position: absolute; z-index: 1; top: 10px; left: 10px; box-shadow: 0 2px 8px rgba(0,0,0,.5); }
+}
+@media (hover: hover) and (min-width: 701px) {
+  .board-toggle { opacity: 0; pointer-events: none; transition: opacity .15s; }
+  .viewer-media:hover .board-toggle, .board-toggle:focus-within { opacity: 1; pointer-events: auto; }
+}
+/* Mobile : colonne à gauche de l'image, icône au-dessus du libellé */
+@media (max-width: 700px) {
+  .board-toggle { flex-direction: column; flex: none; border-radius: 14px; background: var(--panel-2); padding: 4px; gap: 4px; }
+  .board-toggle button { flex-direction: column; gap: 3px; padding: 8px 6px; border-radius: 10px; font-size: .68rem; min-width: 52px; }
+  .board-toggle svg { width: 22px; height: 22px; }
+}
