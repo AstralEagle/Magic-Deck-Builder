@@ -4,7 +4,7 @@ import CardTile from "./CardTile";
 import ExportMenu from "./ExportMenu";
 import ColorFilterChip, { EMPTY_COLORS, colorFilterActive, matchesColorFilter } from "./ColorFilter";
 import CreatureTypeChip, { countCreatureTypes, matchesCreatureTypes } from "./CreatureTypeFilter";
-import FilterChip from "./FilterChip";
+import FilterChip, { FilterDisplay } from "./FilterChip";
 import NumFilter, { EMPTY_NUM, numSummary, numTarget } from "./NumFilter";
 import SelectionBar from "./SelectionBar";
 import VersionSwitcher, { VersionMenu } from "./VersionSwitcher";
@@ -30,7 +30,8 @@ export default function DeckView({ deck, onOpen, mobile = false, onAdd, viewSwit
   const [powerFilter, setPowerFilter] = useState(EMPTY_NUM); // force
   const [toughFilter, setToughFilter] = useState(EMPTY_NUM); // endurance
   const [creatureFilter, setCreatureFilter] = useState([]); // types de créature (Elf, Zombie…)
-  const [sheet, setSheet] = useState(null); // mobile : "filters" | "export" | "versions"
+  const [sheet, setSheet] = useState(null); // mobile : "filters" | "filter" | "export" | "versions"
+  const [focusFilter, setFocusFilter] = useState(null); // mobile : libellé du filtre ouvert seul (sheet "filter")
   const [selecting, setSelecting] = useState(false); // mode sélection multiple
   const [selection, setSelection] = useState(() => new Set()); // clés `${oracleId}|${board}`
 
@@ -178,7 +179,8 @@ export default function DeckView({ deck, onOpen, mobile = false, onAdd, viewSwit
     </select>
   );
 
-  const filterChips = (
+  // withReset : bouton « Réinitialiser » global en fin de rangée
+  const renderFilterChips = (withReset = true) => (
         <div className="filter-chips">
         {totals.side > 0 && (
           <FilterChip
@@ -294,7 +296,7 @@ export default function DeckView({ deck, onOpen, mobile = false, onAdd, viewSwit
           </FilterChip>
         )}
 
-        {chipFiltering && (
+        {withReset && chipFiltering && (
           <button type="button" className="link filter-reset" onClick={resetFilters} title="Retirer tous les filtres">
             Réinitialiser
           </button>
@@ -306,14 +308,19 @@ export default function DeckView({ deck, onOpen, mobile = false, onAdd, viewSwit
     <section className="panel deck">
       {mobile ? (
         <div className="deck-head mobile-head">
-          {/* Nom du deck et version ; le nombre de cartes est dans le menu burger */}
+          {/* Nom du deck, version et nombre de cartes du deck principal (sans la réserve) */}
           <div className="mobile-title">
             <h2 title={deck.activeName}>{deck.activeName}</h2>
-            {deck.activeVersion && (
-              <span className="mobile-version small" title="Version">
-                {deck.versions.find((v) => v.id === deck.activeVersion)?.name}
+            <p className="mobile-subtitle small">
+              {deck.activeVersion && (
+                <span className="mobile-version" title="Version">
+                  {deck.versions.find((v) => v.id === deck.activeVersion)?.name}
+                </span>
+              )}
+              <span className="mobile-count muted" title="Cartes dans le deck principal">
+                {totals.main} carte{totals.main > 1 ? "s" : ""}
               </span>
-            )}
+            </p>
           </div>
           <div className="mobile-head-tools">
             <button
@@ -335,14 +342,18 @@ export default function DeckView({ deck, onOpen, mobile = false, onAdd, viewSwit
       ) : (
       <div className="deck-head">
         {viewSwitch}
-        <h2>
-          Deck{" "}
-          {known.length > 0 && (
-            <span className="count">
-              — {totals.main} cartes{totals.side ? ` + ${totals.side} en réserve` : ""}
+        {/* Même titre que sur mobile (nom du deck + version), avec le nombre de cartes */}
+        <div className="deck-title">
+          <h2 title={deck.activeName}>{deck.activeName}</h2>
+          <p className="deck-subtitle small">
+            {deck.activeVersion && (
+              <span className="mobile-version">{deck.versions.find((v) => v.id === deck.activeVersion)?.name}</span>
+            )}
+            <span>
+              <strong>{totals.main}</strong> carte{totals.main > 1 ? "s" : ""} dans le deck
             </span>
-          )}
-        </h2>
+          </p>
+        </div>
         <VersionSwitcher deck={deck} />
         {!mobile && (
           <div className="deck-tools">
@@ -367,10 +378,24 @@ export default function DeckView({ deck, onOpen, mobile = false, onAdd, viewSwit
             <button type="button" onClick={onAdd}>+ Ajouter</button>
           </div>
           {filtering && (
-            <p className="mobile-filter-info small muted">
-              {visible.length} résultat{visible.length > 1 ? "s" : ""}
+            <div className="mobile-filter-info small">
+              <span className="muted">{visible.length} résultat{visible.length > 1 ? "s" : ""}</span>
+              {/* Filtres actifs : un clic pour les modifier, ✕ pour les retirer */}
+              <div className="mobile-filter-bar">
+                {query && (
+                  <span className="chip active bar-chip" style={{ "--chip": "var(--accent)" }}>
+                    <button type="button" className="bar-chip-main" onClick={() => setSheet("filters")} title="Modifier la recherche">
+                      Recherche
+                    </button>
+                    <button type="button" className="bar-chip-x" onClick={() => setSearch("")} aria-label="Effacer la recherche">✕</button>
+                  </span>
+                )}
+                <FilterDisplay.Provider value={{ mode: "bar", onPick: (label) => { setFocusFilter(label); setSheet("filter"); } }}>
+                  {renderFilterChips(false)}
+                </FilterDisplay.Provider>
+              </div>
               <button type="button" className="link" onClick={() => { setSearch(""); resetFilters(); }}>Tout afficher</button>
-            </p>
+            </div>
           )}
         </>
       )}
@@ -386,7 +411,7 @@ export default function DeckView({ deck, onOpen, mobile = false, onAdd, viewSwit
           )}
           <ExportMenu entries={visible} deck={deck} filtering={filtering} disabled={!visible.length} />
         </div>
-        {filterChips}
+        {renderFilterChips()}
       </div>
       )}
 
@@ -454,8 +479,24 @@ export default function DeckView({ deck, onOpen, mobile = false, onAdd, viewSwit
               <span className="muted small">Affichage</span>
               {sortSelect}
             </label>
-            {filterChips}
+            {renderFilterChips()}
           </div>
+        </Sheet>
+      )}
+
+      {sheet === "filter" && focusFilter && (
+        <Sheet
+          title={focusFilter}
+          onClose={() => { setSheet(null); setFocusFilter(null); }}
+          footer={
+            <button type="button" className="sheet-main" onClick={() => setSheet(null)}>
+              Voir {visibleCount} carte{visibleCount > 1 ? "s" : ""}
+            </button>
+          }
+        >
+          <FilterDisplay.Provider value={{ mode: "focus", label: focusFilter, onDone: () => setSheet(null) }}>
+            {renderFilterChips(false)}
+          </FilterDisplay.Provider>
         </Sheet>
       )}
 
