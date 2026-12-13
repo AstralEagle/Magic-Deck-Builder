@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { TYPE_ORDER, cardColors, cardStat, cardTypes, compareNum, groupEntries, matchesSearch, norm } from "../lib/cards";
 import CardTile from "./CardTile";
 import ExportMenu from "./ExportMenu";
@@ -6,6 +6,7 @@ import ColorFilterChip, { EMPTY_COLORS, colorFilterActive, matchesColorFilter } 
 import CreatureTypeChip, { countCreatureTypes, matchesCreatureTypes } from "./CreatureTypeFilter";
 import FilterChip from "./FilterChip";
 import NumFilter, { EMPTY_NUM, numSummary, numTarget } from "./NumFilter";
+import SelectionBar from "./SelectionBar";
 import Sheet from "./Sheet";
 
 const BOARDS = [
@@ -29,6 +30,8 @@ export default function DeckView({ deck, onOpen, mobile = false, onAdd, viewSwit
   const [toughFilter, setToughFilter] = useState(EMPTY_NUM); // endurance
   const [creatureFilter, setCreatureFilter] = useState([]); // types de créature (Elf, Zombie…)
   const [sheet, setSheet] = useState(null); // mobile : "filters" | "export"
+  const [selecting, setSelecting] = useState(false); // mode sélection multiple
+  const [selection, setSelection] = useState(() => new Set()); // clés `${oracleId}|${board}`
 
   const toggleFilter = (id) =>
     setMarkerFilter((f) => (f.includes(id) ? f.filter((x) => x !== id) : [...f, id]));
@@ -103,6 +106,40 @@ export default function DeckView({ deck, onOpen, mobile = false, onAdd, viewSwit
   const visibleTotals = { main: sum(visible, "main"), side: sum(visible, "side") };
   const activeCount = [query, activeFilter.length, activeTypes.length, colorFilterActive(colorFilter), activeBoard !== "all", cmcTarget != null, ptActive, activeCreatures.length].filter(Boolean).length;
   const visibleCount = visibleTotals.main + visibleTotals.side;
+
+  /* ----- Sélection multiple ----- */
+  const keyOf = (e) => `${e.oracleId}|${e.board}`;
+  // Seules les cartes encore dans le deck comptent (une carte supprimée sort de la sélection)
+  const selected = known.filter((e) => selection.has(keyOf(e)));
+  const toggleSelect = (e) =>
+    setSelection((s) => {
+      const next = new Set(s);
+      if (next.has(keyOf(e))) next.delete(keyOf(e));
+      else next.add(keyOf(e));
+      return next;
+    });
+  const stopSelecting = () => { setSelecting(false); setSelection(new Set()); };
+
+  // Échap quitte le mode sélection (sauf si une pop-up est ouverte : elle se ferme d'abord)
+  useEffect(() => {
+    if (!selecting) return;
+    const onKey = (ev) => ev.key === "Escape" && !document.querySelector("dialog[open]") && stopSelecting();
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [selecting]);
+
+  const selectButton = (
+    <button
+      type="button"
+      className={`ghost select-toggle ${selecting ? "active" : ""}`}
+      aria-pressed={selecting}
+      onClick={() => (selecting ? stopSelecting() : setSelecting(true))}
+      disabled={!known.length}
+      title="Sélectionner plusieurs cartes pour leur poser des marqueurs ou les déplacer"
+    >
+      {selecting ? "Terminer" : "Sélectionner"}
+    </button>
+  );
 
   async function copyList() {
     try {
@@ -272,8 +309,10 @@ export default function DeckView({ deck, onOpen, mobile = false, onAdd, viewSwit
             </span>
           )}
         </h2>
+        {mobile && selectButton}
         {!mobile && (
           <div className="deck-tools">
+            {selectButton}
             {sortSelect}
             <button type="button" className="ghost" onClick={copyList} disabled={!known.length}>Copier la liste</button>
             <button type="button" className="ghost danger" onClick={confirmClear} disabled={!known.length}>Vider</button>
@@ -334,7 +373,15 @@ export default function DeckView({ deck, onOpen, mobile = false, onAdd, viewSwit
                 {g.key && <h4 className="group-title">{g.key} ({g.count})</h4>}
                 <div className="grid">
                   {g.list.map((e) => (
-                    <CardTile key={`${e.oracleId}|${e.board}`} entry={e} deck={deck} onOpen={onOpen} />
+                    <CardTile
+                      key={keyOf(e)}
+                      entry={e}
+                      deck={deck}
+                      onOpen={onOpen}
+                      selecting={selecting}
+                      selected={selection.has(keyOf(e))}
+                      onSelect={toggleSelect}
+                    />
                   ))}
                 </div>
               </div>
@@ -343,6 +390,18 @@ export default function DeckView({ deck, onOpen, mobile = false, onAdd, viewSwit
         );
       })}
       </div>
+
+      {selecting && (
+        <SelectionBar
+          deck={deck}
+          selected={selected}
+          visibleCount={visible.length}
+          onSelectAll={() => setSelection(new Set([...selected, ...visible].map(keyOf)))}
+          onClear={() => setSelection(new Set())}
+          onMoved={(keys) => setSelection(new Set(keys))}
+          onClose={stopSelecting}
+        />
+      )}
 
       {sheet === "filters" && (
         <Sheet

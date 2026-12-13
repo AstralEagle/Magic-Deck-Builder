@@ -407,6 +407,32 @@ export function useDeck() {
     setDeck((prev) => mergeDeck(prev, list.map(({ english }) => ({ oracleId: english.oracle_id, cardId: english.id, qty: 1, board }))));
   }, [setDeck, lang]);
 
+  /* ----- Sélection multiple : clés `${oracleId}|${board}` ----- */
+
+  /** Déplace les cartes choisies vers `target` ("main" ou "side"), en fusionnant avec les exemplaires déjà présents. */
+  const moveEntries = useCallback((keys, target) => {
+    const sel = new Set(keys);
+    setDeck((prev) => {
+      const next = prev.map((d) => ({ ...d }));
+      for (const entry of next) {
+        if (!sel.has(`${entry.oracleId}|${entry.board}`) || entry.board === target) continue;
+        const other = next.find((d) => d.oracleId === entry.oracleId && d.board === target && d.qty > 0);
+        if (other) { other.qty += entry.qty; other.markers = union(other.markers, entry.markers); entry.qty = 0; }
+        else entry.board = target;
+      }
+      return next.filter((d) => d.qty > 0);
+    });
+  }, [setDeck]);
+
+  /** Pose (on = true) ou retire un marqueur sur les cartes choisies. */
+  const setMarkerOnEntries = useCallback((keys, markerId, on) => {
+    const sel = new Set(keys);
+    setDeck((prev) => prev.map((d) => {
+      if (!sel.has(`${d.oracleId}|${d.board}`)) return d;
+      return { ...d, markers: on ? union(d.markers, [markerId]) : (d.markers || []).filter((m) => m !== markerId) };
+    }));
+  }, [setDeck]);
+
   /* ----- Marqueurs (propres à chaque deck) ----- */
 
   const toggleMarker = useCallback((oracleId, board, markerId) => {
@@ -571,7 +597,7 @@ export function useDeck() {
     setNote,
     cards, lang, sort, status, busy, translating, loadingCards,
     setLang, setSort, setStatus,
-    importEntries, addCards, updateEntry, clear, displayCard, exportText,
+    importEntries, addCards, updateEntry, moveEntries, setMarkerOnEntries, clear, displayCard, exportText,
     toggleMarker, addMarkerTo, addMarker, updateMarker, removeMarker,
     addLink, updateLink, removeLink,
     // Gestion des decks
