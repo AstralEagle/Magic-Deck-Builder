@@ -14,6 +14,7 @@ import Prices from "./components/Prices";
 import Description from "./components/Description";
 import Sheet from "./components/Sheet";
 import SetExplorer from "./components/SetExplorer";
+import SyncPanel from "./components/SyncPanel";
 import { useIsMobile } from "./hooks/useIsMobile";
 
 // Pop-ups du menu burger (mobile) : id -> titre
@@ -22,6 +23,7 @@ const MOBILE_PANELS = [
   ["stats", "Statistiques"],
   ["tokens", "Jetons"],
   ["compare", "Comparer"],
+  ["sync", "Synchronisation"],
 ];
 
 export default function App() {
@@ -91,6 +93,7 @@ export default function App() {
     tokens: <TokensPanel deck={deck} onOpenToken={setViewingToken} onOpen={openCard} />,
     // key : la comparaison repart de zéro quand on change de deck
     compare: <ComparePanel key={deck.activeId} deck={deck} onOpen={openCard} />,
+    sync: <SyncPanel deck={deck} />,
   };
 
   // Bascule entre le deck et la vue Extensions : en-tête de chaque vue (bureau), menu burger (mobile)
@@ -149,6 +152,7 @@ export default function App() {
             {panels.stats}
             {panels.tokens}
             {panels.compare}
+            {panels.sync}
           </aside>
         )}
         {/* Les deux vues restent montées : filtres et extensions choisies sont conservés */}

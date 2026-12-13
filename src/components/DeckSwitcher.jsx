@@ -1,6 +1,6 @@
 /** Choix du deck actif + création / renommage / duplication / suppression. */
 export default function DeckSwitcher({ deck }) {
-  const { decks, activeId, activeName, switchDeck, createDeck, duplicateDeck, renameDeck, deleteDeck } = deck;
+  const { decks, activeId, activeName, switchDeck, createDeck, duplicateDeck, renameDeck, deleteDeck, sync } = deck;
 
   function create() {
     const name = prompt("Nom du nouveau deck :", "Nouveau deck");
@@ -31,7 +31,7 @@ export default function DeckSwitcher({ deck }) {
       <select id="deck-select" value={activeId} onChange={(e) => switchDeck(e.target.value)}>
         {decks.map((d) => (
           <option key={d.id} value={d.id}>
-            {d.name} ({d.main}{d.side ? ` + ${d.side}` : ""})
+            {sync.connected && (d.online ? "☁ " : "💻 ")}{d.name} ({d.main}{d.side ? ` + ${d.side}` : ""})
           </option>
         ))}
       </select>

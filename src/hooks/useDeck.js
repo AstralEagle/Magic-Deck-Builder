@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchCollection, fetchFuzzy, searchAll } from "../lib/scryfall";
 import { hasImage, isTranslated, nameKeys, norm } from "../lib/cards";
+import { useSync } from "./useSync";
 
 /*
  * Sauvegarde (localStorage, clé STORAGE_KEY) :
@@ -16,7 +17,11 @@ import { hasImage, isTranslated, nameKeys, norm } from "../lib/cards";
  *       // Versions : toutes partagent les cartes (deck + réserve = le « pool ») ;
  *       // chacune garde seulement combien d'exemplaires de chaque carte sont dans le deck principal.
  *       // `entries` reflète toujours la version active ; l'alloc des autres est stockée.
- *   }]
+ *     updatedAt,   // dernière modification (fusion lors de la synchronisation)
+ *     online,      // true : deck synchronisé dans le Gist ; false : reste sur cet appareil
+ *   }],
+ *   tombs: { deleted: { [deckId]: date }, detached: { [deckId]: date } }
+ *     // decks en ligne supprimés / repassés en local, pour que les autres appareils suivent
  * }
  * L'ancienne sauvegarde (LEGACY_KEY, un seul deck) est migrée au premier chargement
  * puis conservée telle quelle comme copie de secours.
@@ -228,12 +233,36 @@ function applyImport(deck, { resolved, replace, markerDefs, linkDefs, noteDefs =
   return { ...deck, entries, markers, links, notes };
 }
 
+/** Forme enregistrée d'un deck (localStorage et Gist). */
+function serializeDeck(d) {
+  return {
+    id: d.id,
+    name: d.name,
+    createdAt: d.createdAt,
+    updatedAt: d.updatedAt,
+    online: Boolean(d.online),
+    markers: d.markers,
+    links: d.links,
+    notes: d.notes,
+    versions: d.versions,
+    activeVersion: d.activeVersion,
+    entries: d.entries.map(({ cardId, oracleId, qty, board, markers, addedAt }) => ({ cardId, oracleId, qty, board, markers, addedAt })),
+  };
+}
+
+/** Deck lu (sauvegarde ou Gist) -> deck utilisable. */
+function normalizeDeck(d) {
+  return migrateAlternatives({ links: [], notes: {}, markers: [], entries: [], ...d });
+}
+const normalizeRemoteDeck = (d) => ({ ...normalizeDeck(d), online: true });
+const EMPTY_TOMBS = { deleted: {}, detached: {} };
+
 /** État initial à partir de la sauvegarde (la migration v1 se termine dans un effet). */
 function initialState(stored) {
   if (stored.v2) {
-    const decks = stored.v2.decks.map((d) => migrateAlternatives({ links: [], notes: {}, markers: [], entries: [], ...d }));
+    const decks = stored.v2.decks.map(normalizeDeck);
     const activeId = decks.some((d) => d.id === stored.v2.activeId) ? stored.v2.activeId : decks[0].id;
-    return { decks, activeId, lang: stored.v2.lang, sort: stored.v2.sort };
+    return { decks, activeId, lang: stored.v2.lang, sort: stored.v2.sort, tombs: { ...EMPTY_TOMBS, ...stored.v2.tombs } };
   }
   const first = makeDeck("Mon deck", stored.v1?.markers ? { markers: stored.v1.markers } : {});
   return { decks: [first], activeId: first.id, lang: stored.v1?.lang, sort: stored.v1?.sort };
@@ -245,6 +274,7 @@ export function useDeck() {
   if (!init.current) init.current = initialState(stored);
 
   const [decks, setDecks] = useState(init.current.decks);
+  const [tombs, setTombs] = useState(init.current.tombs || EMPTY_TOMBS);
   const [activeId, setActiveId] = useState(init.current.activeId);
   const [cards, setCards] = useState({});          // oracleId -> carte anglaise (cache commun à tous les decks)
   const [localized, setLocalized] = useState({});  // `${oracleId}|${lang}` -> carte | null
@@ -264,9 +294,13 @@ export function useDeck() {
   const cardsRef = useRef(cards);
   cardsRef.current = cards;
 
-  /** Modifie un deck précis (les liaisons orphelines sont nettoyées au passage). */
+  /** Modifie un deck précis (les liaisons orphelines sont nettoyées au passage, la date de modification mise à jour). */
   const updateDeck = useCallback((deckId, fn) => {
-    setDecks((prev) => prev.map((d) => (d.id === deckId ? pruneLinks(fn(d)) : d)));
+    setDecks((prev) => prev.map((d) => {
+      if (d.id !== deckId) return d;
+      const next = fn(d);
+      return next === d ? d : pruneLinks({ ...next, updatedAt: Date.now() });
+    }));
   }, []);
 
   // Équivalents de l'ancien état « un seul deck », appliqués au deck actif
@@ -316,21 +350,40 @@ export function useDeck() {
         activeId: active.id,
         lang,
         sort,
-        decks: decks.map((d) => ({
-          id: d.id,
-          name: d.name,
-          createdAt: d.createdAt,
-          markers: d.markers,
-          links: d.links,
-          notes: d.notes,
-          versions: d.versions,
-          activeVersion: d.activeVersion,
-          entries: d.entries.map(({ cardId, oracleId, qty, board, markers, addedAt }) => ({ cardId, oracleId, qty, board, markers, addedAt })),
-        })),
+        tombs,
+        decks: decks.map(serializeDeck),
       };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
     } catch { /* stockage indisponible */ }
-  }, [decks, active.id, lang, sort, ready]);
+  }, [decks, tombs, active.id, lang, sort, ready]);
+
+  /* ----- Synchronisation en ligne (Gist GitHub, facultative, deck par deck) ----- */
+  const tombsRef = useRef(tombs);
+  tombsRef.current = tombs;
+  const applyRemote = useCallback((fn) => {
+    const merged = fn({ decks: decksRef.current, tombs: tombsRef.current });
+    setDecks(merged.decks.length ? merged.decks : [makeDeck("Mon deck")]);
+    setTombs(merged.tombs);
+  }, []);
+  const sync = useSync({
+    ready, decks, tombs, applyRemote,
+    serialize: serializeDeck, normalize: normalizeRemoteDeck,
+  });
+  const onlineByDefault = useRef(false);
+  onlineByDefault.current = sync.connected;
+
+  /** Met un deck en ligne (synchronisé) ou le garde sur cet appareil seulement. */
+  const setDeckOnline = useCallback((id, online) => {
+    updateDeck(id, (d) => (Boolean(d.online) === online ? d : { ...d, online }));
+    // Les autres appareils en gardent une copie locale au lieu de continuer à la synchroniser
+    if (!online) setTombs((t) => ({ ...t, detached: { ...t.detached, [id]: Date.now() } }));
+  }, [updateDeck]);
+
+  /** Branche la synchro ; les decks déjà présents passent en ligne (modifiable ensuite deck par deck). */
+  const connectSync = useCallback(async (token) => {
+    const ok = await sync.connect(token, (list) => list.map((d) => ({ ...d, online: true })));
+    return ok;
+  }, [sync]);
 
   /* ----- Chargement des cartes du deck actif ----- */
   const requestedCards = useRef(new Set());
@@ -620,7 +673,7 @@ export function useDeck() {
   const switchDeck = useCallback((id) => { setActiveId(id); setStatus(null); }, []);
 
   const createDeck = useCallback((name) => {
-    const deck = makeDeck(name?.trim() || "Nouveau deck");
+    const deck = makeDeck(name?.trim() || "Nouveau deck", { updatedAt: Date.now(), online: onlineByDefault.current });
     setDecks((prev) => [...prev, deck]);
     setActiveId(deck.id);
     setStatus(null);
@@ -634,6 +687,7 @@ export function useDeck() {
       id: newId("d"),
       name: name?.trim() || `${source.name} (copie)`,
       createdAt: Date.now(),
+      updatedAt: Date.now(),
     };
     setDecks((prev) => [...prev, copy]);
     setActiveId(copy.id);
@@ -642,10 +696,14 @@ export function useDeck() {
 
   const renameDeck = useCallback((id, name) => {
     if (!name?.trim()) return;
-    setDecks((prev) => prev.map((d) => (d.id === id ? { ...d, name: name.trim() } : d)));
+    setDecks((prev) => prev.map((d) => (d.id === id ? { ...d, name: name.trim(), updatedAt: Date.now() } : d)));
   }, []);
 
   const deleteDeck = useCallback((id) => {
+    // Deck en ligne : on note la suppression pour que les autres appareils la suivent
+    if (decksRef.current.find((d) => d.id === id)?.online) {
+      setTombs((t) => ({ ...t, deleted: { ...t.deleted, [id]: Date.now() } }));
+    }
     const remaining = decksRef.current.filter((d) => d.id !== id);
     const next = remaining.length ? remaining : [makeDeck("Mon deck")];
     setDecks(next);
@@ -676,6 +734,7 @@ export function useDeck() {
   const deckList = decks.map((d) => ({
     id: d.id,
     name: d.name,
+    online: Boolean(d.online),
     main: d.entries.filter((e) => e.board === "main").reduce((s, e) => s + e.qty, 0),
     side: d.entries.filter((e) => e.board === "side").reduce((s, e) => s + e.qty, 0),
   }));
@@ -697,7 +756,9 @@ export function useDeck() {
     decks: deckList,
     activeId: active.id,
     activeName: active.name,
-    switchDeck, createDeck, duplicateDeck, renameDeck, deleteDeck,
+    switchDeck, createDeck, duplicateDeck, renameDeck, deleteDeck, setDeckOnline,
+    // Synchronisation
+    sync: { ...sync, connect: connectSync },
     // Versions du deck actif
     versions: (active.versions || []).map((v) => ({
       id: v.id,

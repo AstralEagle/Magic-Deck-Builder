@@ -991,3 +991,14 @@ dialog.sheet {
   .quick-marker.on .dot { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--chip); }
   .quick-marker-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 }
+
+/* ----- Synchronisation (Gist GitHub) ----- */
+.sync-connect, .sync-connected { display: grid; gap: 8px; }
+.sync-connect p, .sync-connected p { margin: 0; }
+.sync-steps { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+.sync-panel a { color: var(--accent); }
+.sync-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
+.sync-decks { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.sync-decks li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.sync-deck-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sync-decks .segmented button { padding: 4px 10px; font-size: .8rem; }
