@@ -45,7 +45,7 @@ async function loadSet(code, lang) {
  * Vue « Extensions » : toutes les cartes d'une ou plusieurs extensions,
  * par défaut sans celles déjà dans le deck ou la réserve, avec ajout en un clic.
  */
-export default function SetExplorer({ deck, onPreview, mobile = false, viewSwitch }) {
+export default function SetExplorer({ deck, onPreview, mobile = false }) {
   const { deck: entries, lang, addCards, setStatus } = deck;
 
   const [sets, setSets] = useState(null); // liste des extensions Scryfall
@@ -374,7 +374,7 @@ export default function SetExplorer({ deck, onPreview, mobile = false, viewSwitc
   return (
     <section className="panel deck explorer">
       <div className="deck-head">
-        {viewSwitch || <h2>Extensions</h2>}
+        <h2>Extensions</h2>
         {!mobile && items.length > 0 && (
           <div className="deck-tools">
             {sortSelect}

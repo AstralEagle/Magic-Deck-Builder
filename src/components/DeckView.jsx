@@ -7,7 +7,7 @@ import CreatureTypeChip, { countCreatureTypes, matchesCreatureTypes } from "./Cr
 import FilterChip, { FilterDisplay } from "./FilterChip";
 import NumFilter, { EMPTY_NUM, numSummary, numTarget } from "./NumFilter";
 import SelectionBar from "./SelectionBar";
-import VersionSwitcher, { VersionMenu } from "./VersionSwitcher";
+import { VersionMenu } from "./VersionSwitcher";
 import Sheet from "./Sheet";
 
 const BOARDS = [
@@ -19,8 +19,8 @@ const BOARDS = [
  * mobile : recherche, filtres et export passent dans des pop-ups ouvertes par des boutons,
  * avec un bouton « Ajouter » (onAdd) pour importer des cartes.
  */
-export default function DeckView({ deck, onOpen, mobile = false, onAdd, viewSwitch = null }) {
-  const { deck: entries, cards, markers, sort, setSort, clear, exportText, setStatus, displayCard } = deck;
+export default function DeckView({ deck, onOpen, mobile = false, onAdd }) {
+  const { deck: entries, cards, markers, sort, setSort, displayCard } = deck;
   const [search, setSearch] = useState("");
   const [markerFilter, setMarkerFilter] = useState([]); // ids de marqueurs, ou "none"
   const [typeFilter, setTypeFilter] = useState([]); // libellés de types (ex. "Créatures")
@@ -146,19 +146,6 @@ export default function DeckView({ deck, onOpen, mobile = false, onAdd, viewSwit
       {selecting ? "Terminer" : "Sélectionner"}
     </button>
   );
-
-  async function copyList() {
-    try {
-      await navigator.clipboard.writeText(exportText());
-      setStatus({ type: "ok", text: "Liste copiée dans le presse-papiers." });
-    } catch {
-      setStatus({ type: "err", text: "Copie impossible dans ce navigateur." });
-    }
-  }
-
-  function confirmClear() {
-    if (entries.length && confirm("Vider le deck ?")) clear();
-  }
 
   const searchInput = (
     <input
@@ -341,8 +328,8 @@ export default function DeckView({ deck, onOpen, mobile = false, onAdd, viewSwit
         </div>
       ) : (
       <div className="deck-head">
-        {viewSwitch}
-        {/* Même titre que sur mobile (nom du deck + version), avec le nombre de cartes */}
+        {/* Même titre que sur mobile (nom du deck + version), avec le nombre de cartes.
+            Choix du deck, versions, copie et vidage : panneau « Deck » de la colonne de gauche. */}
         <div className="deck-title">
           <h2 title={deck.activeName}>{deck.activeName}</h2>
           <p className="deck-subtitle small">
@@ -351,18 +338,11 @@ export default function DeckView({ deck, onOpen, mobile = false, onAdd, viewSwit
             )}
             <span>
               <strong>{totals.main}</strong> carte{totals.main > 1 ? "s" : ""} dans le deck
+              {totals.side > 0 && <span className="muted"> · {totals.side} en réserve</span>}
             </span>
           </p>
         </div>
-        <VersionSwitcher deck={deck} />
-        {!mobile && (
-          <div className="deck-tools">
-            {selectButton}
-            {sortSelect}
-            <button type="button" className="ghost" onClick={copyList} disabled={!known.length}>Copier la liste</button>
-            <button type="button" className="ghost danger" onClick={confirmClear} disabled={!known.length}>Vider</button>
-          </div>
-        )}
+        {selectButton}
       </div>
       )}
 
@@ -409,6 +389,7 @@ export default function DeckView({ deck, onOpen, mobile = false, onAdd, viewSwit
               {visible.length} résultat{visible.length > 1 ? "s" : ""}
             </span>
           )}
+          {sortSelect}
           <ExportMenu entries={visible} deck={deck} filtering={filtering} disabled={!visible.length} />
         </div>
         {renderFilterChips()}

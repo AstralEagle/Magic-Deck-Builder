@@ -167,6 +167,8 @@ details summary { cursor: pointer; color: var(--muted); margin-bottom: 8px; }
 
 .search { display: flex; align-items: center; gap: 10px; margin: 6px 0 4px; }
 .search input { flex: 1; min-width: 0; }
+.search select { flex: none; }
+.deck-head .select-toggle { flex: none; }
 
 /* ----- Marqueurs ----- */
 .dot {
@@ -927,6 +929,18 @@ dialog.sheet {
   .version-switcher { order: 3; flex-basis: 100%; }
   .version-switcher select { flex: 1; max-width: none; }
 }
+
+/* ----- Panneau « Deck » (colonne de gauche, bureau) ----- */
+.deck-panel .panel-content { display: grid; gap: 10px; }
+.deck-panel .deck-switcher,
+.deck-panel .version-switcher { order: 0; flex-basis: auto; justify-content: flex-start; }
+.deck-panel .deck-switcher label,
+.deck-panel .version-switcher label { width: 52px; flex: none; color: var(--muted); font-size: .85rem; }
+.deck-panel .deck-switcher select,
+.deck-panel .version-switcher select { flex: 1; max-width: none; }
+.deck-panel .version-new { justify-self: start; }
+.deck-panel-actions { display: flex; gap: 8px; padding-top: 10px; border-top: 1px solid #2c303a; }
+.deck-panel-actions button { flex: 1; }
 
 /* ----- En-tête de la liste du deck (mobile) ----- */
 .mobile-head {

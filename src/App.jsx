@@ -15,6 +15,8 @@ import Description from "./components/Description";
 import Sheet from "./components/Sheet";
 import SetExplorer from "./components/SetExplorer";
 import SyncPanel from "./components/SyncPanel";
+import VersionSwitcher from "./components/VersionSwitcher";
+import CollapsiblePanel from "./components/CollapsiblePanel";
 import { useIsMobile } from "./hooks/useIsMobile";
 
 // Pop-ups du menu burger (mobile) : id -> titre
@@ -140,7 +142,7 @@ export default function App() {
           </button>
         ) : (
           <>
-            <DeckSwitcher deck={deck} />
+            {viewSwitch}
             {langSelect}
           </>
         )}
@@ -149,6 +151,7 @@ export default function App() {
       <main>
         {!mobile && (
           <aside className="sidebar">
+            <DeckPanel deck={deck} />
             {panels.import}
             {panels.markers}
             {panels.stats}
@@ -159,10 +162,10 @@ export default function App() {
         )}
         {/* Les deux vues restent montées : filtres et extensions choisies sont conservés */}
         <div className="view" hidden={view !== "deck"}>
-          <DeckView deck={deck} onOpen={openCard} mobile={mobile} onAdd={() => setPanel("import")} viewSwitch={mobile ? null : viewSwitch} />
+          <DeckView deck={deck} onOpen={openCard} mobile={mobile} onAdd={() => setPanel("import")} />
         </div>
         <div className="view" hidden={view !== "explore"}>
-          <SetExplorer deck={deck} onPreview={setViewingToken} mobile={mobile} viewSwitch={mobile ? null : viewSwitch} />
+          <SetExplorer deck={deck} onPreview={setViewingToken} mobile={mobile} />
         </div>
       </main>
 
@@ -275,6 +278,35 @@ export default function App() {
         />
       )}
     </>
+  );
+}
+
+/** Bureau : choix du deck, versions et actions sur la liste, en tête de la colonne de gauche. */
+function DeckPanel({ deck }) {
+  const hasCards = deck.deck.length > 0;
+
+  async function copyList() {
+    try {
+      await navigator.clipboard.writeText(deck.exportText());
+      deck.setStatus({ type: "ok", text: "Liste copiée dans le presse-papiers." });
+    } catch {
+      deck.setStatus({ type: "err", text: "Copie impossible dans ce navigateur." });
+    }
+  }
+
+  function confirmClear() {
+    if (hasCards && confirm("Vider le deck ?")) deck.clear();
+  }
+
+  return (
+    <CollapsiblePanel id="deck" title="Deck" className="deck-panel">
+      <DeckSwitcher deck={deck} />
+      <VersionSwitcher deck={deck} />
+      <div className="deck-panel-actions">
+        <button type="button" className="ghost" onClick={copyList} disabled={!hasCards}>Copier la liste</button>
+        <button type="button" className="ghost danger" onClick={confirmClear} disabled={!hasCards}>Vider le deck</button>
+      </div>
+    </CollapsiblePanel>
   );
 }
 
