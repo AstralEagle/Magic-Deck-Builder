@@ -392,6 +392,21 @@ export function useDeck() {
     });
   }, [setDeck]);
 
+  /**
+   * Ajoute des cartes Scryfall déjà chargées (ex. vue Extensions) au deck actif.
+   * list : [{ english, localized? }] ; un exemplaire de chaque dans `board`.
+   */
+  const addCards = useCallback((list, board = "main") => {
+    if (!list.length) return;
+    setCards((prev) => ({ ...prev, ...Object.fromEntries(list.map(({ english }) => [english.oracle_id, english])) }));
+    const loc = list.filter((x) => x.localized);
+    if (loc.length && lang !== "en") {
+      setLocalized((prev) => ({ ...prev, ...Object.fromEntries(loc.map((x) => [`${x.english.oracle_id}|${lang}`, x.localized])) }));
+      loc.forEach((x) => requested.current.add(`${x.english.oracle_id}|${lang}`));
+    }
+    setDeck((prev) => mergeDeck(prev, list.map(({ english }) => ({ oracleId: english.oracle_id, cardId: english.id, qty: 1, board }))));
+  }, [setDeck, lang]);
+
   /* ----- Marqueurs (propres à chaque deck) ----- */
 
   const toggleMarker = useCallback((oracleId, board, markerId) => {
@@ -556,7 +571,7 @@ export function useDeck() {
     setNote,
     cards, lang, sort, status, busy, translating, loadingCards,
     setLang, setSort, setStatus,
-    importEntries, updateEntry, clear, displayCard, exportText,
+    importEntries, addCards, updateEntry, clear, displayCard, exportText,
     toggleMarker, addMarkerTo, addMarker, updateMarker, removeMarker,
     addLink, updateLink, removeLink,
     // Gestion des decks

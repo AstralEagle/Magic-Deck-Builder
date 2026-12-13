@@ -1,9 +1,10 @@
 import { useState } from "react";
-import { COLORS, TYPE_ORDER, cardColors, cardStat, cardTypes, compareNum, groupEntries, matchesSearch, norm } from "../lib/cards";
+import { TYPE_ORDER, cardColors, cardStat, cardTypes, compareNum, groupEntries, matchesSearch, norm } from "../lib/cards";
 import CardTile from "./CardTile";
 import ExportMenu from "./ExportMenu";
+import ColorFilterChip, { EMPTY_COLORS, colorFilterActive, matchesColorFilter } from "./ColorFilter";
+import CreatureTypeChip, { countCreatureTypes, matchesCreatureTypes } from "./CreatureTypeFilter";
 import FilterChip from "./FilterChip";
-import ManaText from "./ManaText";
 import NumFilter, { EMPTY_NUM, numSummary, numTarget } from "./NumFilter";
 import Sheet from "./Sheet";
 
@@ -16,17 +17,17 @@ const BOARDS = [
  * mobile : recherche, filtres et export passent dans des pop-ups ouvertes par des boutons,
  * avec un bouton « Ajouter » (onAdd) pour importer des cartes.
  */
-export default function DeckView({ deck, onOpen, mobile = false, onAdd }) {
+export default function DeckView({ deck, onOpen, mobile = false, onAdd, viewSwitch = null }) {
   const { deck: entries, cards, markers, sort, setSort, clear, exportText, setStatus, displayCard } = deck;
   const [search, setSearch] = useState("");
   const [markerFilter, setMarkerFilter] = useState([]); // ids de marqueurs, ou "none"
   const [typeFilter, setTypeFilter] = useState([]); // libellés de types (ex. "Créatures")
-  const [colorFilter, setColorFilter] = useState([]); // codes WUBRG, ou "C" pour incolore
-  const [colorExact, setColorExact] = useState(false);
+  const [colorFilter, setColorFilter] = useState(EMPTY_COLORS); // { include, exclude, mode }
   const [boardFilter, setBoardFilter] = useState("all"); // "all", "main" ou "side"
   const [cmcFilter, setCmcFilter] = useState(EMPTY_NUM); // coût de mana : { op, value }
   const [powerFilter, setPowerFilter] = useState(EMPTY_NUM); // force
   const [toughFilter, setToughFilter] = useState(EMPTY_NUM); // endurance
+  const [creatureFilter, setCreatureFilter] = useState([]); // types de créature (Elf, Zombie…)
   const [sheet, setSheet] = useState(null); // mobile : "filters" | "export"
 
   const toggleFilter = (id) =>
@@ -51,24 +52,12 @@ export default function DeckView({ deck, onOpen, mobile = false, onAdd }) {
   const matchesTypes = (e) =>
     !activeTypes.length || cardTypes(cards[e.oracleId]).some((t) => activeTypes.includes(t));
 
-  // "Incolore" exclut les couleurs, et inversement
-  const toggleColor = (c) =>
-    setColorFilter((f) => {
-      if (f.includes(c)) return f.filter((x) => x !== c);
-      return c === "C" ? ["C"] : [...f.filter((x) => x !== "C"), c];
-    });
   const colorCount = (c) =>
     known.reduce((s, e) => {
       const cols = cardColors(cards[e.oracleId]);
       return s + ((c === "C" ? !cols.length : cols.includes(c)) ? e.qty : 0);
     }, 0);
-  const matchesColors = (e) => {
-    if (!colorFilter.length) return true;
-    const cols = cardColors(cards[e.oracleId]);
-    if (colorFilter.includes("C")) return !cols.length;
-    // Toutes les couleurs choisies, et (en mode exact) aucune autre
-    return colorFilter.every((c) => cols.includes(c)) && (!colorExact || cols.length === colorFilter.length);
-  };
+  const matchesColors = (e) => matchesColorFilter(cards[e.oracleId], colorFilter);
   const sum = (list, board) => list.filter((e) => e.board === board).reduce((s, e) => s + e.qty, 0);
   const totals = { main: sum(known, "main"), side: sum(known, "side") };
 
@@ -82,6 +71,9 @@ export default function DeckView({ deck, onOpen, mobile = false, onAdd }) {
   const toughTarget = numTarget(toughFilter);
   const hasCreatures = typeCounts.has("Créatures");
   const ptActive = hasCreatures && (powerTarget != null || toughTarget != null);
+  // Types de créature présents dans le deck ; on ignore les choix qui n'y sont plus
+  const creatureTypeList = countCreatureTypes(known.map((e) => ({ card: cards[e.oracleId], qty: e.qty })));
+  const activeCreatures = creatureFilter.filter((t) => creatureTypeList.some(([x]) => x === t));
   const matchesNumbers = (e) => {
     const c = cards[e.oracleId];
     if (cmcTarget != null && !compareNum(c.cmc ?? 0, cmcFilter.op, cmcTarget)) return false;
@@ -94,14 +86,14 @@ export default function DeckView({ deck, onOpen, mobile = false, onAdd }) {
 
   const query = norm(search);
   const visible = known.filter((e) =>
-    matchesBoard(e) && matchesMarkers(e) && matchesTypes(e) && matchesColors(e) && matchesNumbers(e) && matchesSearch(cards[e.oracleId], displayCard(e.oracleId).card, query));
+    matchesBoard(e) && matchesMarkers(e) && matchesTypes(e) && matchesColors(e) && matchesNumbers(e) && matchesCreatureTypes(cards[e.oracleId], activeCreatures) && matchesSearch(cards[e.oracleId], displayCard(e.oracleId).card, query));
   const numFiltering = cmcTarget != null || ptActive;
-  const chipFiltering = Boolean(activeFilter.length || activeTypes.length || colorFilter.length || activeBoard !== "all" || numFiltering);
+  const chipFiltering = Boolean(activeFilter.length || activeTypes.length || colorFilterActive(colorFilter) || activeBoard !== "all" || numFiltering || activeCreatures.length);
   const resetFilters = () => {
+    setCreatureFilter([]);
     setMarkerFilter([]);
     setTypeFilter([]);
-    setColorFilter([]);
-    setColorExact(false);
+    setColorFilter(EMPTY_COLORS);
     setBoardFilter("all");
     setCmcFilter(EMPTY_NUM);
     setPowerFilter(EMPTY_NUM);
@@ -109,7 +101,7 @@ export default function DeckView({ deck, onOpen, mobile = false, onAdd }) {
   };
   const filtering = Boolean(query || chipFiltering);
   const visibleTotals = { main: sum(visible, "main"), side: sum(visible, "side") };
-  const activeCount = [query, activeFilter.length, activeTypes.length, colorFilter.length, activeBoard !== "all", cmcTarget != null, ptActive].filter(Boolean).length;
+  const activeCount = [query, activeFilter.length, activeTypes.length, colorFilterActive(colorFilter), activeBoard !== "all", cmcTarget != null, ptActive, activeCreatures.length].filter(Boolean).length;
   const visibleCount = visibleTotals.main + visibleTotals.side;
 
   async function copyList() {
@@ -196,33 +188,7 @@ export default function DeckView({ deck, onOpen, mobile = false, onAdd }) {
           </FilterChip>
         )}
 
-        <FilterChip
-          label="Couleur"
-          summary={<>{colorFilter.map((c) => <ManaText key={c} text={`{${c}}`} />)}{colorExact && " seul."}</>}
-          active={colorFilter.length > 0}
-          onReset={() => setColorFilter([])}
-        >
-          <div className="filter-options">
-            {COLORS.concat([["C", "Incolore"]]).map(([c, label]) => (
-              <button
-                key={c}
-                type="button"
-                className={`chip ${colorFilter.includes(c) ? "active" : ""}`}
-                style={{ "--chip": "var(--accent)" }}
-                aria-pressed={colorFilter.includes(c)}
-                title={label}
-                onClick={() => toggleColor(c)}
-              >
-                <ManaText text={`{${c}}`} />
-                <span className="muted">{colorCount(c)}</span>
-              </button>
-            ))}
-          </div>
-          <label className="small muted exact-toggle">
-            <input type="checkbox" checked={colorExact} onChange={(e) => setColorExact(e.target.checked)} />
-            Exactement ces couleurs
-          </label>
-        </FilterChip>
+        <ColorFilterChip value={colorFilter} onChange={setColorFilter} count={colorCount} />
 
         <FilterChip
           label="Coût"
@@ -232,6 +198,10 @@ export default function DeckView({ deck, onOpen, mobile = false, onAdd }) {
         >
           <NumFilter label="Coût de mana" value={cmcFilter} onChange={setCmcFilter} />
         </FilterChip>
+
+        {creatureTypeList.length > 0 && (
+          <CreatureTypeChip available={creatureTypeList} value={activeCreatures} onChange={setCreatureFilter} />
+        )}
 
         {hasCreatures && (
           <FilterChip
@@ -293,6 +263,7 @@ export default function DeckView({ deck, onOpen, mobile = false, onAdd }) {
   return (
     <section className="panel deck">
       <div className="deck-head">
+        {viewSwitch}
         <h2>
           Deck{" "}
           {known.length > 0 && (

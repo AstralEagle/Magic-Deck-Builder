@@ -13,6 +13,7 @@ import Alternatives from "./components/Alternatives";
 import Prices from "./components/Prices";
 import Description from "./components/Description";
 import Sheet from "./components/Sheet";
+import SetExplorer from "./components/SetExplorer";
 import { useIsMobile } from "./hooks/useIsMobile";
 
 // Pop-ups du menu burger (mobile) : id -> titre
@@ -31,6 +32,7 @@ export default function App() {
   const mobile = useIsMobile();
   const [menuOpen, setMenuOpen] = useState(false); // mobile : menu burger
   const [panel, setPanel] = useState(null); // mobile : pop-up ouverte ("import", "markers"…)
+  const [view, setView] = useState("deck"); // "deck" ou "explore" (cartes des extensions)
 
   // Hauteur réelle de l'en-tête -> --topbar-h, pour placer les éléments collants dessous
   useLayoutEffect(() => {
@@ -69,6 +71,18 @@ export default function App() {
     // key : la comparaison repart de zéro quand on change de deck
     compare: <ComparePanel key={deck.activeId} deck={deck} onOpen={openCard} />,
   };
+
+  // Bascule entre le deck et la vue Extensions : en-tête de chaque vue (bureau), menu burger (mobile)
+  const viewSwitch = (
+    <div className="segmented view-switch" role="group" aria-label="Vue">
+      {[["deck", "Mon deck"], ["explore", "Extensions"]].map(([id, label]) => (
+        <button key={id} type="button" className={view === id ? "active" : ""} aria-pressed={view === id}
+          onClick={() => { setView(id); setMenuOpen(false); }}>
+          {label}
+        </button>
+      ))}
+    </div>
+  );
 
   function openPanel(id) {
     setMenuOpen(false);
@@ -116,13 +130,23 @@ export default function App() {
             {panels.compare}
           </aside>
         )}
-        <DeckView deck={deck} onOpen={openCard} mobile={mobile} onAdd={() => setPanel("import")} />
+        {/* Les deux vues restent montées : filtres et extensions choisies sont conservés */}
+        <div className="view" hidden={view !== "deck"}>
+          <DeckView deck={deck} onOpen={openCard} mobile={mobile} onAdd={() => setPanel("import")} viewSwitch={mobile ? null : viewSwitch} />
+        </div>
+        <div className="view" hidden={view !== "explore"}>
+          <SetExplorer deck={deck} onPreview={setViewingToken} mobile={mobile} viewSwitch={mobile ? null : viewSwitch} />
+        </div>
       </main>
 
       {/* ----- Mobile : menu burger et pop-ups ----- */}
       {mobile && menuOpen && (
         <Sheet title="Menu" onClose={() => setMenuOpen(false)} className="menu-sheet">
           <div className="menu-settings">
+            <div className="menu-view">
+              <span className="muted small">Vue</span>
+              {viewSwitch}
+            </div>
             <DeckSwitcher deck={deck} />
             {langSelect}
           </div>

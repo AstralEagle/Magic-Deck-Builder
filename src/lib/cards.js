@@ -129,6 +129,18 @@ export function cardTypes(card) {
   return types.length ? types : ["Autres"];
 }
 
+/** Types de créature (sous-types anglais, ex. "Elf", "Warrior") de toutes les faces créature / tribales. */
+export function creatureTypes(card) {
+  const lines = card.card_faces?.length ? card.card_faces.map((f) => f.type_line || "") : [card.type_line || ""];
+  const out = new Set();
+  for (const line of lines) {
+    const [types, subtypes] = line.split("—");
+    if (!subtypes || !/Creature|Kindred|Tribal/.test(types)) continue;
+    for (const t of subtypes.trim().split(/\s+/)) if (t) out.add(t);
+  }
+  return [...out];
+}
+
 /**
  * Force / endurance de la face avant, en nombre ("*" ou "1+*" comptent pour leur partie fixe, 0 sinon).
  * null si la carte n'en a pas (non-créature).

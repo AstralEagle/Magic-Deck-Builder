@@ -56,3 +56,10 @@ export async function autocomplete(q) {
   const res = await apiFetch(`${API}/cards/autocomplete?q=${encodeURIComponent(q)}`);
   return res.ok ? res.body.data : [];
 }
+
+/** Toutes les extensions Scryfall (les plus récentes d'abord). */
+export async function fetchSets() {
+  const res = await apiFetch(`${API}/sets`);
+  if (!res.ok) throw new Error(res.body?.details || `Erreur Scryfall (${res.status})`);
+  return res.body.data;
+}
