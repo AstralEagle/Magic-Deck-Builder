@@ -64,11 +64,13 @@ export default function App() {
     ? { index: navIndex, total: navList.length, onPrev: () => goTo(navIndex - 1), onNext: () => goTo(navIndex + 1) }
     : null;
 
-  // Les 5 marqueurs les plus utilisés du deck (à égalité : ordre de création), pour la vue agrandie
+  // Modification rapide de la vue agrandie : marqueurs ⚡ les plus utilisés (à égalité : ordre de création),
+  // 5 au maximum
   const markerUse = new Map();
   for (const e of deck.deck) for (const id of e.markers || []) markerUse.set(id, (markerUse.get(id) || 0) + 1);
   const quickMarkers = deck.markers
     .map((m, i) => ({ m, i, n: markerUse.get(m.id) || 0 }))
+    .filter(({ m }) => m.quick !== false)
     .sort((a, b) => b.n - a.n || a.i - b.i)
     .slice(0, 5)
     .map((x) => x.m);

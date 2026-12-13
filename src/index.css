@@ -183,7 +183,7 @@ details summary { cursor: pointer; color: var(--muted); margin-bottom: 8px; }
 .marker-dots .dot { width: 16px; height: 16px; box-shadow: 0 1px 3px rgba(0,0,0,.6); }
 
 .marker-list { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 6px; }
-.marker-list li { display: grid; grid-template-columns: 36px 1fr auto auto; align-items: center; gap: 8px; }
+.marker-list li { display: grid; grid-template-columns: 36px 1fr auto auto auto; align-items: center; gap: 8px; }
 .marker-list input[type="color"] { width: 36px; height: 32px; padding: 2px; cursor: pointer; }
 button.icon { padding: 3px 9px; }
 
@@ -1033,4 +1033,21 @@ dialog.sheet {
   .board-toggle { flex-direction: column; flex: none; border-radius: 14px; background: var(--panel-2); padding: 4px; gap: 4px; }
   .board-toggle button { flex-direction: column; gap: 3px; padding: 8px 6px; border-radius: 10px; font-size: .68rem; min-width: 52px; }
   .board-toggle svg { width: 22px; height: 22px; }
+}
+
+/* Marqueur proposé (⚡) ou non dans la modification rapide */
+.quick-toggle { filter: grayscale(1); opacity: .35; }
+.quick-toggle.on { filter: none; opacity: 1; border-color: var(--accent); }
+
+/* Mobile : les colonnes à côté de l'image ne dépassent jamais sa hauteur */
+@media (max-width: 700px) {
+  .quick-markers, .board-toggle { max-height: 100%; overflow-y: auto; }
+}
+/* Mobile peu haut : colonnes plus compactes */
+@media (max-width: 700px) and (max-height: 700px) {
+  .quick-markers, .board-toggle { gap: 2px; padding: 3px; }
+  .quick-marker { padding: 3px 4px; gap: 2px; }
+  .quick-marker .dot { width: 14px; height: 14px; border-width: 2px; }
+  .board-toggle button { padding: 5px 6px; gap: 2px; }
+  .board-toggle svg { width: 18px; height: 18px; }
 }

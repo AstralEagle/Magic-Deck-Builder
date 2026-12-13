@@ -117,6 +117,10 @@ export function MarkerManager({ deck }) {
   return (
     <CollapsiblePanel id="markers" title={`Marqueurs (${markers.length})`} className="markers">
       <p className="hint">Posez des pastilles sur les cartes (bouton ● sous chaque carte) pour préparer plusieurs versions du deck.</p>
+      <p className="hint">
+        ⚡ : marqueur proposé dans la modification rapide de la vue agrandie
+        (les plus utilisés d'abord, 5 au maximum).
+      </p>
       <ul className="marker-list">
         {markers.map((m) => (
           <li key={m.id}>
@@ -133,6 +137,18 @@ export function MarkerManager({ deck }) {
               aria-label="Nom du marqueur"
             />
             <span className="muted small" title="Cartes portant ce marqueur">{usage(m.id)}</span>
+            <button
+              type="button"
+              className={`ghost icon quick-toggle ${m.quick !== false ? "on" : ""}`}
+              aria-pressed={m.quick !== false}
+              onClick={() => updateMarker(m.id, { quick: m.quick === false })}
+              title={m.quick !== false
+                ? "Proposé dans la modification rapide (vue agrandie d'une carte) — cliquer pour le retirer"
+                : "Pas proposé dans la modification rapide — cliquer pour l'ajouter"}
+              aria-label={`Modification rapide : ${m.label}`}
+            >
+              ⚡
+            </button>
             <button type="button" className="ghost danger icon" onClick={() => remove(m)} title="Supprimer le marqueur">✕</button>
           </li>
         ))}
