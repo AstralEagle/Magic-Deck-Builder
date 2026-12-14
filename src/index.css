@@ -237,20 +237,19 @@ button.link { background: none; border: none; color: var(--accent); padding: 3px
 .in-deck { color: var(--accent); }
 img.mana { width: 1em; height: 1em; vertical-align: -0.12em; margin: 0 1px; }
 
-/* ----- Export de la sélection ----- */
-.export-menu { position: relative; flex: none; }
-.export-popover {
-  position: absolute; top: calc(100% + 6px); right: 0; z-index: 30;
-  width: 250px; padding: 12px;
-  background: var(--panel); border: 1px solid #3a3f4b; border-radius: 10px;
-  box-shadow: 0 8px 24px rgba(0,0,0,.5);
-}
-.export-popover p { margin: 0 0 8px; }
-.export-popover fieldset { border: none; margin: 0 0 10px; padding: 0; display: grid; gap: 4px; }
-.export-popover legend { padding: 0; margin-bottom: 4px; color: var(--muted); }
-.export-popover label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
-.export-popover input[type="radio"] { padding: 0; }
+/* ----- Panneau d'export ----- */
+.export-panel fieldset { border: none; margin: 0 0 14px; padding: 0; display: grid; gap: 4px; }
+.export-panel legend { padding: 0; margin-bottom: 4px; color: var(--muted); font-size: .85rem; }
+.export-panel label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.export-panel label .muted { margin-left: auto; }
+.export-panel input[type="radio"], .export-panel input[type="checkbox"] { padding: 0; margin: 0; }
+.export-panel fieldset .hint { margin: 4px 0 0; }
+.export-panel fieldset select { width: 100%; min-width: 0; }
 .export-actions { display: flex; gap: 8px; }
+.export-actions button { flex: 1; }
+.export-count { margin: 8px 0 0; text-align: center; }
+.export-panel.in-sheet .export-actions button { padding: 10px; }
+.export-panel.in-sheet label { padding: 4px 0; }
 
 .board-title { margin: 18px 0 6px; font-size: 1.1rem; color: var(--accent); border-bottom: 1px solid #2f333d; padding-bottom: 4px; }
 .group-title { margin: 14px 0 8px; font-size: .95rem; color: var(--muted); font-weight: 600; }
@@ -450,6 +449,47 @@ dialog::backdrop { background: rgba(0,0,0,.7); }
 .hand-k { font-size: .8rem; font-weight: 600; border-top: 1px solid #3a3f4b; width: 100%; text-align: center; padding-top: 2px; }
 .hand-caption { margin: 6px 0 0; }
 
+/* Tour par tour : fond d'autant plus marqué que la probabilité est haute */
+.turn-switch { margin-bottom: 10px; }
+.turn-switch button { padding: 4px 12px; font-size: .85rem; }
+.turn-table { width: 100%; border-collapse: separate; border-spacing: 3px; font-size: .88rem; }
+.turn-table th { font-weight: 500; color: var(--muted); text-align: left; padding: 2px 4px; white-space: nowrap; }
+.turn-table thead th { text-align: center; font-size: .8rem; }
+.turn-table tbody th { color: var(--text); }
+.turn-table td {
+  text-align: center; padding: 4px 2px; border-radius: 5px;
+  background: color-mix(in srgb, var(--accent) calc(var(--p) * 45%), var(--panel-2));
+  font-variant-numeric: tabular-nums;
+}
+.turn-table td.turn-hand { background: none; color: var(--muted); }
+.turn-legend { margin: 6px 0 0; }
+.turn-first { margin: 8px 0 0; }
+
+.creature-keywords { list-style: none; margin: 10px 0 0; padding: 0; }
+
+/* Ligne de stat : libellé · barre · valeur (mots-clés, rôles) */
+.stat-row {
+  display: grid; grid-template-columns: 110px 1fr 56px; align-items: center; gap: 8px;
+  font-size: .8rem; margin-bottom: 3px;
+}
+
+/* Rôles : chaque ligne se déplie sur la liste de ses cartes */
+.role-stats { list-style: none; margin: 0; padding: 0; }
+.role-stats summary { cursor: pointer; list-style: none; color: var(--text); margin-bottom: 3px; }
+.role-stats summary::-webkit-details-marker { display: none; }
+.role-stats summary:hover .row-label { color: var(--accent); }
+.role-cards { list-style: none; margin: 0 0 8px; padding: 0 0 0 12px; display: flex; flex-wrap: wrap; gap: 0 4px; }
+.role-cards button.link { padding: 1px 4px; font-size: .8rem; text-align: left; }
+.role-toggles .chip.corrected { border-style: dashed; }
+/* Deux petits histogrammes côte à côte (coût, force) */
+.mini-charts { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.mini-chart .hand-col { grid-template-rows: auto 56px auto; }
+.mini-chart .hand-bar-track { height: 56px; }
+.mini-chart .hand-k { font-size: .72rem; }
+.price-top { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 3px; }
+.price-top li { display: flex; justify-content: space-between; gap: 8px; }
+.price-top-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 /* Sections de stats repliables */
 .stat-section { border-top: 1px solid #2f333d; padding: 8px 0; }
 .stat-section:last-of-type { padding-bottom: 0; }
@@ -623,8 +663,6 @@ button.alt-thumb:focus-visible { outline: 2px solid var(--accent); outline-offse
 .alt-option img { width: 32px; border-radius: 3px; display: block; }
 .alt-option-text { display: grid; min-width: 0; }
 .alt-option-text strong, .alt-option-text span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.export-extras { display: flex; align-items: center; gap: 6px; font-size: .88rem; cursor: pointer; }
-.export-hint { margin: 4px 0 10px; }
 .alt-parents { margin-top: 14px; padding-top: 4px; border-top: 1px solid #2f333d; }
 .alt-note { margin: 2px 0 0; font-size: .85rem; white-space: pre-wrap; }
 .alt-note-empty { margin: 2px 0 0; }
@@ -804,8 +842,6 @@ dialog.sheet {
 .mobile-filters .filter-reset { margin-left: 0; }
 
 /* Export affiché directement dans la pop-up */
-.export-popover.inline { position: static; width: auto; padding: 0; background: none; border: none; box-shadow: none; }
-.export-popover.inline .export-actions button { flex: 1; padding: 10px; }
 
 /* Message temporaire */
 .toast {

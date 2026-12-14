@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { TYPE_ORDER, cardColors, cardStat, cardTypes, compareNum, groupEntries, matchesSearch, norm } from "../lib/cards";
 import CardTile from "./CardTile";
-import ExportMenu from "./ExportMenu";
 import ColorFilterChip, { EMPTY_COLORS, colorFilterActive, matchesColorFilter } from "./ColorFilter";
 import CreatureTypeChip, { countCreatureTypes, matchesCreatureTypes } from "./CreatureTypeFilter";
 import FilterChip, { FilterDisplay } from "./FilterChip";
@@ -16,10 +15,14 @@ const BOARDS = [
 ];
 
 /**
- * mobile : recherche, filtres et export passent dans des pop-ups ouvertes par des boutons,
+ * mobile : recherche et filtres passent dans des pop-ups ouvertes par des boutons,
  * avec un bouton « Ajouter » (onAdd) pour importer des cartes.
  */
-export default function DeckView({ deck, onOpen, mobile = false, onAdd }) {
+/**
+ * onScopeChange({ filtered, selected }) : cartes filtrées (null sans filtre) et cartes cochées,
+ * en clés `${oracleId}|${board}`, pour le panneau d'export.
+ */
+export default function DeckView({ deck, onOpen, mobile = false, onAdd, onScopeChange }) {
   const { deck: entries, cards, markers, sort, setSort, displayCard } = deck;
   const [search, setSearch] = useState("");
   const [markerFilter, setMarkerFilter] = useState([]); // ids de marqueurs, ou "none"
@@ -30,7 +33,7 @@ export default function DeckView({ deck, onOpen, mobile = false, onAdd }) {
   const [powerFilter, setPowerFilter] = useState(EMPTY_NUM); // force
   const [toughFilter, setToughFilter] = useState(EMPTY_NUM); // endurance
   const [creatureFilter, setCreatureFilter] = useState([]); // types de créature (Elf, Zombie…)
-  const [sheet, setSheet] = useState(null); // mobile : "filters" | "filter" | "export" | "versions"
+  const [sheet, setSheet] = useState(null); // mobile : "filters" | "filter" | "versions"
   const [focusFilter, setFocusFilter] = useState(null); // mobile : libellé du filtre ouvert seul (sheet "filter")
   const [selecting, setSelecting] = useState(false); // mode sélection multiple
   const [selection, setSelection] = useState(() => new Set()); // clés `${oracleId}|${board}`
@@ -125,6 +128,16 @@ export default function DeckView({ deck, onOpen, mobile = false, onAdd }) {
       return next;
     });
   const stopSelecting = () => { setSelecting(false); setSelection(new Set()); };
+
+  // Cartes filtrées / cochées -> panneau d'export (comparées en texte pour ne prévenir qu'en cas de changement)
+  const filteredKeys = filtering ? displayed.map(keyOf).join("\n") : null;
+  const selectedKeys = selecting ? selected.map(keyOf).join("\n") : "";
+  useEffect(() => {
+    onScopeChange?.({
+      filtered: filteredKeys === null ? null : filteredKeys.split("\n").filter(Boolean),
+      selected: selectedKeys.split("\n").filter(Boolean),
+    });
+  }, [filteredKeys, selectedKeys]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Échap quitte le mode sélection (sauf si une pop-up est ouverte : elle se ferme d'abord)
   useEffect(() => {
@@ -352,9 +365,6 @@ export default function DeckView({ deck, onOpen, mobile = false, onAdd }) {
             <button type="button" className="ghost" onClick={() => setSheet("filters")} disabled={!known.length}>
               Filtres{activeCount > 0 && <span className="badge">{activeCount}</span>}
             </button>
-            <button type="button" className="ghost" onClick={() => setSheet("export")} disabled={!visible.length}>
-              Exporter
-            </button>
             <button type="button" onClick={onAdd}>+ Ajouter</button>
           </div>
           {filtering && (
@@ -390,7 +400,6 @@ export default function DeckView({ deck, onOpen, mobile = false, onAdd }) {
             </span>
           )}
           {sortSelect}
-          <ExportMenu entries={visible} deck={deck} filtering={filtering} disabled={!visible.length} />
         </div>
         {renderFilterChips()}
       </div>
@@ -487,18 +496,6 @@ export default function DeckView({ deck, onOpen, mobile = false, onAdd }) {
         </Sheet>
       )}
 
-      {sheet === "export" && (
-        <Sheet title={filtering ? "Exporter la sélection" : "Exporter le deck"} onClose={() => setSheet(null)}>
-          <ExportMenu
-            inline
-            entries={visible}
-            deck={deck}
-            filtering={filtering}
-            disabled={!visible.length}
-            onDone={() => setSheet(null)}
-          />
-        </Sheet>
-      )}
     </section>
   );
 }

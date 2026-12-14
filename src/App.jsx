@@ -15,6 +15,8 @@ import Description from "./components/Description";
 import Sheet from "./components/Sheet";
 import SetExplorer from "./components/SetExplorer";
 import SyncPanel from "./components/SyncPanel";
+import ExportPanel from "./components/ExportPanel";
+import RoleToggles from "./components/RoleToggles";
 import VersionSwitcher from "./components/VersionSwitcher";
 import CollapsiblePanel from "./components/CollapsiblePanel";
 import { useIsMobile } from "./hooks/useIsMobile";
@@ -25,6 +27,7 @@ const MOBILE_PANELS = [
   ["stats", "Statistiques"],
   ["tokens", "Jetons"],
   ["compare", "Comparer"],
+  ["export", "Exporter"],
   ["sync", "Synchronisation"],
 ];
 
@@ -37,6 +40,7 @@ export default function App() {
   const [menuOpen, setMenuOpen] = useState(false); // mobile : menu burger
   const [panel, setPanel] = useState(null); // mobile : pop-up ouverte ("import", "markers"…)
   const [view, setView] = useState("deck"); // "deck" ou "explore" (cartes des extensions)
+  const [exportScope, setExportScope] = useState(null); // cartes filtrées / cochées dans la vue du deck
 
   // Hauteur réelle de l'en-tête -> --topbar-h, pour placer les éléments collants dessous
   useLayoutEffect(() => {
@@ -93,11 +97,12 @@ export default function App() {
   const panels = {
     import: <ImportPanel deck={deck} />,
     markers: <MarkerManager deck={deck} />,
-    stats: <StatsPanel deck={deck} />,
+    stats: <StatsPanel deck={deck} onOpen={openCard} />,
     tokens: <TokensPanel deck={deck} onOpenToken={setViewingToken} onOpen={openCard} />,
     // key : la comparaison repart de zéro quand on change de deck
     compare: <ComparePanel key={deck.activeId} deck={deck} onOpen={openCard} />,
     sync: <SyncPanel deck={deck} />,
+    export: <ExportPanel deck={deck} scope={exportScope} onDone={mobile ? () => setPanel(null) : undefined} />,
   };
 
   // Bascule entre le deck et la vue Extensions : en-tête de chaque vue (bureau), menu burger (mobile)
@@ -153,6 +158,7 @@ export default function App() {
           <aside className="sidebar">
             <DeckPanel deck={deck} />
             {panels.import}
+            {panels.export}
             {panels.markers}
             {panels.stats}
             {panels.tokens}
@@ -162,7 +168,7 @@ export default function App() {
         )}
         {/* Les deux vues restent montées : filtres et extensions choisies sont conservés */}
         <div className="view" hidden={view !== "deck"}>
-          <DeckView deck={deck} onOpen={openCard} mobile={mobile} onAdd={() => setPanel("import")} />
+          <DeckView deck={deck} onOpen={openCard} mobile={mobile} onAdd={() => setPanel("import")} onScopeChange={setExportScope} />
         </div>
         <div className="view" hidden={view !== "explore"}>
           <SetExplorer deck={deck} onPreview={setViewingToken} mobile={mobile} />
@@ -229,6 +235,7 @@ export default function App() {
           }}
           quickMarkers={quickMarkers}
           nav={viewerNav}
+          roles={<RoleToggles deck={deck} card={deck.cards[viewed.oracleId]} oracleId={viewed.oracleId} />}
           onClose={() => setViewing(null)}
           extraTabs={[
             {
@@ -285,15 +292,6 @@ export default function App() {
 function DeckPanel({ deck }) {
   const hasCards = deck.deck.length > 0;
 
-  async function copyList() {
-    try {
-      await navigator.clipboard.writeText(deck.exportText());
-      deck.setStatus({ type: "ok", text: "Liste copiée dans le presse-papiers." });
-    } catch {
-      deck.setStatus({ type: "err", text: "Copie impossible dans ce navigateur." });
-    }
-  }
-
   function confirmClear() {
     if (hasCards && confirm("Vider le deck ?")) deck.clear();
   }
@@ -303,7 +301,6 @@ function DeckPanel({ deck }) {
       <DeckSwitcher deck={deck} />
       <VersionSwitcher deck={deck} />
       <div className="deck-panel-actions">
-        <button type="button" className="ghost" onClick={copyList} disabled={!hasCards}>Copier la liste</button>
         <button type="button" className="ghost danger" onClick={confirmClear} disabled={!hasCards}>Vider le deck</button>
       </div>
     </CollapsiblePanel>

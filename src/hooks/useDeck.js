@@ -13,6 +13,7 @@ import { useSync } from "./useSync";
  *     markers: [{ id, color, label }],
  *     links: [{ id, a: oracleId, b: oracleId, note }],  // alternatives, sens unique : a a pour alternative b
  *     notes: { [oracleId]: texte },                     // description libre de chaque carte
+ *     roles: { [oracleId]: { [roleId]: bool } },        // rôles corrigés à la main (remplacent la détection)
  *     versions: [{ id, name, alloc: { [oracleId]: qtéDansLeDeck } }], activeVersion
  *       // Versions : toutes partagent les cartes (deck + réserve = le « pool ») ;
  *       // chacune garde seulement combien d'exemplaires de chaque carte sont dans le deck principal.
@@ -48,6 +49,7 @@ function makeDeck(name, extra = {}) {
     markers: DEFAULT_MARKERS.map((m) => ({ ...m })),
     links: [],
     notes: {},
+    roles: {},
     ...extra,
   };
 }
@@ -102,15 +104,23 @@ function applyAllocCount(entries, alloc) {
   return Object.fromEntries(Object.entries(totals).map(([id, t]) => [id, Math.min(alloc[id] || 0, t)]));
 }
 
-/** Retire les liaisons et descriptions des cartes qui ne sont plus dans le deck (ni deck, ni réserve). */
+/** Retire les liaisons, descriptions et rôles des cartes qui ne sont plus dans le deck (ni deck, ni réserve). */
 function pruneLinks(deck) {
   const links = deck.links || [];
   const notes = deck.notes || {};
+  const roles = deck.roles || {};
   const present = new Set(deck.entries.map((e) => e.oracleId));
   const kept = links.filter((l) => present.has(l.a) && present.has(l.b));
   const keptNotes = Object.keys(notes).filter((id) => present.has(id));
-  if (kept.length === links.length && keptNotes.length === Object.keys(notes).length) return deck;
-  return { ...deck, links: kept, notes: Object.fromEntries(keptNotes.map((id) => [id, notes[id]])) };
+  const keptRoles = Object.keys(roles).filter((id) => present.has(id));
+  if (kept.length === links.length && keptNotes.length === Object.keys(notes).length
+    && keptRoles.length === Object.keys(roles).length) return deck;
+  return {
+    ...deck,
+    links: kept,
+    notes: Object.fromEntries(keptNotes.map((id) => [id, notes[id]])),
+    roles: Object.fromEntries(keptRoles.map((id) => [id, roles[id]])),
+  };
 }
 
 /** Convertit l'ancien format `alternatives` (carte -> cartes libres) en liaisons entre cartes du deck. */
@@ -244,6 +254,7 @@ function serializeDeck(d) {
     markers: d.markers,
     links: d.links,
     notes: d.notes,
+    roles: d.roles,
     versions: d.versions,
     activeVersion: d.activeVersion,
     entries: d.entries.map(({ cardId, oracleId, qty, board, markers, addedAt }) => ({ cardId, oracleId, qty, board, markers, addedAt })),
@@ -252,7 +263,7 @@ function serializeDeck(d) {
 
 /** Deck lu (sauvegarde ou Gist) -> deck utilisable. */
 function normalizeDeck(d) {
-  return migrateAlternatives({ links: [], notes: {}, markers: [], entries: [], ...d });
+  return migrateAlternatives({ links: [], notes: {}, roles: {}, markers: [], entries: [], ...d });
 }
 const normalizeRemoteDeck = (d) => ({ ...normalizeDeck(d), online: true });
 const EMPTY_TOMBS = { deleted: {}, detached: {} };
@@ -619,6 +630,20 @@ export function useDeck() {
     });
   }, [updateDeck]);
 
+  /* ----- Rôles d'une carte corrigés à la main (value : true / false, null = revenir à la détection) ----- */
+
+  const setRole = useCallback((oracleId, roleId, value) => {
+    updateDeck(activeRef.current, (d) => {
+      const roles = { ...(d.roles || {}) };
+      const card = { ...(roles[oracleId] || {}) };
+      if (value == null) delete card[roleId];
+      else card[roleId] = value;
+      if (Object.keys(card).length) roles[oracleId] = card;
+      else delete roles[oracleId];
+      return { ...d, roles };
+    });
+  }, [updateDeck]);
+
   /* ----- Versions du deck actif (même pool de cartes, répartition deck / réserve propre) ----- */
 
   /** Crée une version à partir de la répartition actuelle et passe dessus. */
@@ -723,14 +748,6 @@ export function useDeck() {
     return loc ? { card: loc, fallback: false, pending: false } : { card: en, fallback: true, pending: false };
   }, [cards, localized, lang]);
 
-  const exportText = useCallback(() => {
-    const lines = (board) => active.entries
-      .filter((d) => d.board === board && cards[d.oracleId])
-      .map((d) => `${d.qty} ${cards[d.oracleId].name}`);
-    const main = lines("main"), side = lines("side");
-    return main.join("\n") + (side.length ? `\n\nSideboard\n${side.join("\n")}` : "");
-  }, [active, cards]);
-
   const deckList = decks.map((d) => ({
     id: d.id,
     name: d.name,
@@ -747,9 +764,11 @@ export function useDeck() {
     linksFor,
     notes: active.notes || {},
     setNote,
+    roles: active.roles || {},
+    setRole,
     cards, lang, sort, status, busy, translating, loadingCards,
     setLang, setSort, setStatus,
-    importEntries, addCards, updateEntry, moveEntries, setMarkerOnEntries, clear, displayCard, exportText,
+    importEntries, addCards, updateEntry, moveEntries, setMarkerOnEntries, clear, displayCard,
     toggleMarker, addMarkerTo, addMarker, updateMarker, removeMarker,
     addLink, updateLink, removeLink,
     // Gestion des decks

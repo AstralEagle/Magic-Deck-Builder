@@ -15,7 +15,8 @@ import Tabs from "./Tabs";
  * nav : { index, total, onPrev, onNext } pour passer d'une carte à l'autre sans fermer
  *   (boutons, flèches du clavier, glissement du doigt sur l'image).
  */
-export default function CardViewer({ card, english, entry, markers, onToggleMarker, onMove, onClose, extraTabs = [], quickMarkers = [], nav = null }) {
+/* roles : contenu de la ligne « Rôles » (sous les marqueurs), pour une carte du deck. */
+export default function CardViewer({ card, english, entry, markers, onToggleMarker, onMove, onClose, extraTabs = [], quickMarkers = [], nav = null, roles = null }) {
   const ref = useRef(null);
   const [faceIndex, setFaceIndex] = useState(0);
   const [tab, setTab] = useState("details"); // chaque ouverture commence sur « Détails » ; gardé en naviguant
@@ -82,6 +83,12 @@ export default function CardViewer({ card, english, entry, markers, onToggleMark
             <>
               <h4 className="group-title">Marqueurs</h4>
               <MarkerToggles ids={entry.markers} markers={markers} onToggle={onToggleMarker} />
+              {roles && (
+                <>
+                  <h4 className="group-title">Rôles</h4>
+                  {roles}
+                </>
+              )}
             </>
           )}
         </div>

@@ -82,6 +82,32 @@ export function buildList(entries, getName, extras = null) {
   return blocks.join("\n\n");
 }
 
+/**
+ * Liste pour l'import texte d'Archidekt : "1x Nom", noms anglais.
+ * Les commandants (oracleIds) passent en tête dans la catégorie Commander, à 1 exemplaire,
+ * même s'ils ne font pas partie des cartes exportées ; la réserve part dans la catégorie
+ * Sideboard, hors deck.
+ */
+export function buildArchidekt(entries, cards, commanderIds = []) {
+  const commanders = commanderIds.filter((id) => cards[id]);
+  const isCommander = new Set(commanders);
+  const lines = commanders.map((id) => `1x ${cards[id].name} [Commander{top}]`);
+  for (const board of ["main", "side"]) {
+    for (const e of entries) {
+      if (e.board !== board || isCommander.has(e.oracleId) || !cards[e.oracleId]) continue;
+      lines.push(`${e.qty}x ${cards[e.oracleId].name}${board === "side" ? " [Sideboard{noDeck}{noPrice}]" : ""}`);
+    }
+  }
+  return lines.join("\n");
+}
+
+/** Vrai si la carte peut être commandant : créature légendaire, ou texte « can be your commander ». */
+export function canBeCommander(card) {
+  const type = card.type_line || card.card_faces?.[0]?.type_line || "";
+  const text = [card.oracle_text, ...(card.card_faces || []).map((f) => f.oracle_text)].join("\n");
+  return (/Legendary/.test(type) && /Creature/.test(type.split("//")[0])) || /can be your commander/i.test(text);
+}
+
 export function isTranslated(card) {
   if (card.printed_name) return card.printed_name !== card.name;
   return (card.card_faces || []).some((f) => f.printed_name && f.printed_name !== f.name);
