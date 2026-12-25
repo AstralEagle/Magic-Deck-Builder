@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { creatureTypes, norm } from "../lib/cards";
+import { EMPTY_TRI, cycleTri, matchesTri, triActive, triState, triSummary } from "../lib/triFilter";
 import FilterChip from "./FilterChip";
+import TriChip from "./TriChip";
 
 /** Compte les types de créature présents : items = [{ card, qty }] -> [[type, nombre]] triés par nom. */
 export function countCreatureTypes(items) {
@@ -11,26 +13,24 @@ export function countCreatureTypes(items) {
   return [...counts].sort((a, b) => a[0].localeCompare(b[0]));
 }
 
-/** Vrai si la carte a au moins un des types choisis (ou si aucun n'est choisi). */
-export const matchesCreatureTypes = (card, selected) =>
-  !selected.length || creatureTypes(card).some((t) => selected.includes(t));
+/** Vrai si la carte a au moins un des types sélectionnés et aucun des types retirés. */
+export const matchesCreatureTypes = (card, f) => !triActive(f) || matchesTri(creatureTypes(card), f);
 
 /**
  * Pastille « Type de créature » : les types présents dans les cartes affichables,
- * avec une recherche quand la liste est longue. Une carte correspond si elle a au moins un type choisi.
+ * avec une recherche quand la liste est longue. Chaque type a trois états (voir lib/triFilter).
  */
 export default function CreatureTypeChip({ available, value, onChange }) {
   const [query, setQuery] = useState("");
   const q = norm(query);
-  const shown = available.filter(([t]) => value.includes(t) || !q || norm(t).includes(q));
-  const toggle = (t) => onChange(value.includes(t) ? value.filter((x) => x !== t) : [...value, t]);
+  const shown = available.filter(([t]) => triState(value, t) || !q || norm(t).includes(q));
 
   return (
     <FilterChip
       label="Type de créature"
-      summary={value.length === 1 ? value[0] : value.length}
-      active={value.length > 0}
-      onReset={() => onChange([])}
+      summary={triSummary(value)}
+      active={triActive(value)}
+      onReset={() => onChange(EMPTY_TRI)}
     >
       {available.length > 12 && (
         <input
@@ -44,17 +44,10 @@ export default function CreatureTypeChip({ available, value, onChange }) {
       )}
       <div className="filter-options creature-types">
         {shown.map(([t, n]) => (
-          <button
-            key={t}
-            type="button"
-            className={`chip ${value.includes(t) ? "active" : ""}`}
-            style={{ "--chip": "var(--accent)" }}
-            aria-pressed={value.includes(t)}
-            onClick={() => toggle(t)}
-          >
+          <TriChip key={t} label={t} state={triState(value, t)} onClick={() => onChange(cycleTri(value, t))}>
             {t}
             <span className="muted">{n}</span>
-          </button>
+          </TriChip>
         ))}
         {!shown.length && <span className="muted small">Aucun type trouvé.</span>}
       </div>

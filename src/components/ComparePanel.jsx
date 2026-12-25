@@ -10,19 +10,33 @@ const TEXT_KEY = "deckMagic.compareText";
 // Une liste de référence mémorisée par deck
 const textKey = (deckId) => `${TEXT_KEY}.${deckId}`;
 
+// Étendue de la comparaison : deck principal seul, ou deck + réserve
+const SCOPE_KEY = "deckMagic.compareScope";
+const SCOPES = [
+  ["main", "Deck seul"],
+  ["all", "Deck + réserve"],
+];
+
 function readText(deckId) {
   try { return localStorage.getItem(textKey(deckId)) || ""; } catch { return ""; }
 }
 
+function readScope() {
+  try { return localStorage.getItem(SCOPE_KEY) === "all" ? "all" : "main"; } catch { return "main"; }
+}
+
 /**
- * Compare le deck principal du site à celui d'une liste de référence (ex. le deck réel) :
+ * Compare le deck du site à une liste de référence (ex. le deck réel) :
  * cartes en trop dans le site, cartes manquantes, noms introuvables.
- * La réserve est ignorée des deux côtés.
+ * Étendue au choix : deck principal seul (réserve ignorée des deux côtés),
+ * ou deck + réserve (les deux emplacements additionnés, des deux côtés).
  */
 export default function ComparePanel({ deck, onOpen }) {
   const { deck: entries, cards, markers, displayCard, addMarkerTo } = deck;
   const [text, setText] = useState(() => readText(deck.activeId));
-  const [reference, setReference] = useState(null); // { qty: Map(oracleId -> qty), names: Map(oracleId -> nom), failed: [] }
+  const [scope, setScopeState] = useState(readScope);
+  // { main: Map(oracleId -> qty), all: Map(oracleId -> qty), names: Map(oracleId -> nom), failed: [] }
+  const [reference, setReference] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const [marked, setMarked] = useState(null); // libellé du dernier marqueur posé
@@ -36,10 +50,14 @@ export default function ComparePanel({ deck, onOpen }) {
     setMarked(null);
     try {
       const { cards: found, resolved, failed } = await resolveEntries(parsed);
-      const qty = new Map();
-      for (const r of resolved) if (r.board === "main") qty.set(r.oracleId, (qty.get(r.oracleId) || 0) + r.qty);
+      // Les deux étendues sont calculées : changer d'étendue ne relance pas la recherche
+      const main = new Map(), all = new Map();
+      for (const r of resolved) {
+        all.set(r.oracleId, (all.get(r.oracleId) || 0) + r.qty);
+        if (r.board === "main") main.set(r.oracleId, (main.get(r.oracleId) || 0) + r.qty);
+      }
       const names = new Map(Object.values(found).map((c) => [c.oracle_id, c.name]));
-      setReference({ qty, names, failed });
+      setReference({ main, all, names, failed });
     } catch (err) {
       setError(err.message || "Erreur réseau");
     } finally {
@@ -50,19 +68,22 @@ export default function ComparePanel({ deck, onOpen }) {
   // Comparaison recalculée à chaque changement du deck
   let extra = [], missing = [];
   if (reference) {
+    const refQty = reference[scope];
     const deckQty = new Map();
-    const main = entries.filter((e) => e.board === "main" && cards[e.oracleId]);
-    for (const e of main) deckQty.set(e.oracleId, (deckQty.get(e.oracleId) || 0) + e.qty);
+    const compared = entries.filter((e) => (scope === "all" || e.board === "main") && cards[e.oracleId]);
+    for (const e of compared) deckQty.set(e.oracleId, (deckQty.get(e.oracleId) || 0) + e.qty);
 
     for (const [id, n] of deckQty) {
-      const diff = n - (reference.qty.get(id) || 0);
+      const diff = n - (refQty.get(id) || 0);
       if (diff > 0) {
-        const entry = main.find((e) => e.oracleId === id);
-        const markerIds = entry.markers || [];
+        const own = compared.filter((e) => e.oracleId === id);
+        // On ouvre de préférence l'exemplaire du deck principal
+        const entry = own.find((e) => e.board === "main") || own[0];
+        const markerIds = [...new Set(own.flatMap((e) => e.markers || []))];
         extra.push({ id, diff, entry, markerIds, name: localizedName(displayCard(id).card) });
       }
     }
-    for (const [id, n] of reference.qty) {
+    for (const [id, n] of refQty) {
       const diff = n - (deckQty.get(id) || 0);
       if (diff > 0) missing.push({ id, diff, name: reference.names.get(id) });
     }
@@ -72,17 +93,41 @@ export default function ComparePanel({ deck, onOpen }) {
   }
 
   function markExtra(m) {
-    addMarkerTo(extra.map((x) => x.id), "main", m.id);
+    const ids = extra.map((x) => x.id);
+    addMarkerTo(ids, "main", m.id);
+    if (scope === "all") addMarkerTo(ids, "side", m.id);
     setMarked(m.label);
+  }
+
+  function setScope(s) {
+    setScopeState(s);
+    setMarked(null);
+    try { localStorage.setItem(SCOPE_KEY, s); } catch { /* ignore */ }
   }
 
   return (
     <CollapsiblePanel id="compare" title="Comparer avec une liste" defaultOpen={false}>
       <p className="hint" style={{ marginTop: 0 }}>
         Collez la liste de référence (votre deck réel, ou la liste importée au départ) pour voir
-        les cartes ajoutées en plus dans le deck du site. Seul le deck principal est comparé :
-        la réserve est ignorée, dans le site comme dans la liste.
+        les cartes ajoutées en plus dans le deck du site.
+        {scope === "main"
+          ? " Seul le deck principal est comparé : la réserve est ignorée, dans le site comme dans la liste."
+          : " Le deck et la réserve sont comparés ensemble, dans le site comme dans la liste."}
       </p>
+      <div className="filter-options compare-scope" role="group" aria-label="Cartes comparées">
+        {SCOPES.map(([s, label]) => (
+          <button
+            key={s}
+            type="button"
+            className={`chip ${scope === s ? "active" : ""}`}
+            style={{ "--chip": "var(--accent)" }}
+            aria-pressed={scope === s}
+            onClick={() => setScope(s)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
       <textarea
         rows={8}
         spellCheck={false}

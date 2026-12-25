@@ -8,6 +8,8 @@ import NumFilter, { EMPTY_NUM, numSummary, numTarget } from "./NumFilter";
 import SelectionBar from "./SelectionBar";
 import { VersionMenu } from "./VersionSwitcher";
 import Sheet from "./Sheet";
+import TriChip from "./TriChip";
+import { EMPTY_TRI, cycleTri, matchesTri, triActive, triKeep, triState, triSummary } from "../lib/triFilter";
 
 const BOARDS = [
   ["main", "Deck principal"],
@@ -25,40 +27,37 @@ const BOARDS = [
 export default function DeckView({ deck, onOpen, mobile = false, onAdd, onScopeChange }) {
   const { deck: entries, cards, markers, sort, setSort, displayCard } = deck;
   const [search, setSearch] = useState("");
-  const [markerFilter, setMarkerFilter] = useState([]); // ids de marqueurs, ou "none"
-  const [typeFilter, setTypeFilter] = useState([]); // libellés de types (ex. "Créatures")
+  const [markerFilter, setMarkerFilter] = useState(EMPTY_TRI); // ids de marqueurs, ou "none" (3 états)
+  const [typeFilter, setTypeFilter] = useState(EMPTY_TRI); // libellés de types (ex. "Créatures")
   const [colorFilter, setColorFilter] = useState(EMPTY_COLORS); // { include, exclude, mode }
   const [boardFilter, setBoardFilter] = useState("all"); // "all", "main" ou "side"
   const [cmcFilter, setCmcFilter] = useState(EMPTY_NUM); // coût de mana : { op, value }
   const [powerFilter, setPowerFilter] = useState(EMPTY_NUM); // force
   const [toughFilter, setToughFilter] = useState(EMPTY_NUM); // endurance
-  const [creatureFilter, setCreatureFilter] = useState([]); // types de créature (Elf, Zombie…)
+  const [creatureFilter, setCreatureFilter] = useState(EMPTY_TRI); // types de créature (Elf, Zombie…)
   const [sheet, setSheet] = useState(null); // mobile : "filters" | "filter" | "versions"
   const [focusFilter, setFocusFilter] = useState(null); // mobile : libellé du filtre ouvert seul (sheet "filter")
   const [selecting, setSelecting] = useState(false); // mode sélection multiple
   const [selection, setSelection] = useState(() => new Set()); // clés `${oracleId}|${board}`
 
-  const toggleFilter = (id) =>
-    setMarkerFilter((f) => (f.includes(id) ? f.filter((x) => x !== id) : [...f, id]));
+  const cycleMarker = (id) => setMarkerFilter((f) => cycleTri(f, id));
   // Ignore les marqueurs supprimés entre-temps
-  const activeFilter = markerFilter.filter((id) => id === "none" || markers.some((m) => m.id === id));
-  const matchesMarkers = (e) =>
-    !activeFilter.length ||
-    activeFilter.some((id) => (id === "none" ? !e.markers?.length : e.markers?.includes(id)));
+  const activeFilter = triKeep(markerFilter, (id) => id === "none" || markers.some((m) => m.id === id));
+  // « none » : sélectionné = cartes sans marqueur, retiré = cartes avec au moins un marqueur
+  const matchesMarkers = (e) => matchesTri(e.markers?.length ? e.markers : ["none"], activeFilter);
+  const markerLabel = (id) => (id === "none" ? "Sans marqueur" : markers.find((m) => m.id === id)?.label);
 
   const known = entries.filter((e) => cards[e.oracleId]);
 
-  const toggleType = (t) =>
-    setTypeFilter((f) => (f.includes(t) ? f.filter((x) => x !== t) : [...f, t]));
+  const cycleType = (t) => setTypeFilter((f) => cycleTri(f, t));
   // Types présents dans le deck, dans l'ordre habituel, avec le nombre de cartes
   const typeCounts = new Map();
   for (const e of known) {
     for (const t of cardTypes(cards[e.oracleId])) typeCounts.set(t, (typeCounts.get(t) || 0) + e.qty);
   }
   const deckTypes = TYPE_ORDER.map(([, fr]) => fr).concat("Autres").filter((t) => typeCounts.has(t));
-  const activeTypes = typeFilter.filter((t) => typeCounts.has(t));
-  const matchesTypes = (e) =>
-    !activeTypes.length || cardTypes(cards[e.oracleId]).some((t) => activeTypes.includes(t));
+  const activeTypes = triKeep(typeFilter, (t) => typeCounts.has(t));
+  const matchesTypes = (e) => matchesTri(cardTypes(cards[e.oracleId]), activeTypes);
 
   const colorCount = (c) =>
     known.reduce((s, e) => {
@@ -81,7 +80,7 @@ export default function DeckView({ deck, onOpen, mobile = false, onAdd, onScopeC
   const ptActive = hasCreatures && (powerTarget != null || toughTarget != null);
   // Types de créature présents dans le deck ; on ignore les choix qui n'y sont plus
   const creatureTypeList = countCreatureTypes(known.map((e) => ({ card: cards[e.oracleId], qty: e.qty })));
-  const activeCreatures = creatureFilter.filter((t) => creatureTypeList.some(([x]) => x === t));
+  const activeCreatures = triKeep(creatureFilter, (t) => creatureTypeList.some(([x]) => x === t));
   const matchesNumbers = (e) => {
     const c = cards[e.oracleId];
     if (cmcTarget != null && !compareNum(c.cmc ?? 0, cmcFilter.op, cmcTarget)) return false;
@@ -96,11 +95,11 @@ export default function DeckView({ deck, onOpen, mobile = false, onAdd, onScopeC
   const visible = known.filter((e) =>
     matchesBoard(e) && matchesMarkers(e) && matchesTypes(e) && matchesColors(e) && matchesNumbers(e) && matchesCreatureTypes(cards[e.oracleId], activeCreatures) && matchesSearch(cards[e.oracleId], displayCard(e.oracleId).card, query));
   const numFiltering = cmcTarget != null || ptActive;
-  const chipFiltering = Boolean(activeFilter.length || activeTypes.length || colorFilterActive(colorFilter) || activeBoard !== "all" || numFiltering || activeCreatures.length);
+  const chipFiltering = Boolean(triActive(activeFilter) || triActive(activeTypes) || colorFilterActive(colorFilter) || activeBoard !== "all" || numFiltering || triActive(activeCreatures));
   const resetFilters = () => {
-    setCreatureFilter([]);
-    setMarkerFilter([]);
-    setTypeFilter([]);
+    setCreatureFilter(EMPTY_TRI);
+    setMarkerFilter(EMPTY_TRI);
+    setTypeFilter(EMPTY_TRI);
     setColorFilter(EMPTY_COLORS);
     setBoardFilter("all");
     setCmcFilter(EMPTY_NUM);
@@ -113,7 +112,7 @@ export default function DeckView({ deck, onOpen, mobile = false, onAdd, onScopeC
     groupEntries(visible.filter((e) => e.board === board), cards, sort).flatMap((g) => g.list));
   const openCard = (e) => onOpen(e, displayed.map((x) => `${x.oracleId}|${x.board}`));
   const visibleTotals = { main: sum(visible, "main"), side: sum(visible, "side") };
-  const activeCount = [query, activeFilter.length, activeTypes.length, colorFilterActive(colorFilter), activeBoard !== "all", cmcTarget != null, ptActive, activeCreatures.length].filter(Boolean).length;
+  const activeCount = [query, triActive(activeFilter), triActive(activeTypes), colorFilterActive(colorFilter), activeBoard !== "all", cmcTarget != null, ptActive, triActive(activeCreatures)].filter(Boolean).length;
   const visibleCount = visibleTotals.main + visibleTotals.side;
 
   /* ----- Sélection multiple ----- */
@@ -210,23 +209,16 @@ export default function DeckView({ deck, onOpen, mobile = false, onAdd, onScopeC
         {deckTypes.length > 1 && (
           <FilterChip
             label="Type"
-            summary={activeTypes.length === 1 ? activeTypes[0] : activeTypes.length}
-            active={activeTypes.length > 0}
-            onReset={() => setTypeFilter([])}
+            summary={triSummary(activeTypes)}
+            active={triActive(activeTypes)}
+            onReset={() => setTypeFilter(EMPTY_TRI)}
           >
             <div className="filter-options">
               {deckTypes.map((t) => (
-                <button
-                  key={t}
-                  type="button"
-                  className={`chip ${activeTypes.includes(t) ? "active" : ""}`}
-                  style={{ "--chip": "var(--accent)" }}
-                  aria-pressed={activeTypes.includes(t)}
-                  onClick={() => toggleType(t)}
-                >
+                <TriChip key={t} label={t} state={triState(activeTypes, t)} onClick={() => cycleType(t)}>
                   {t}
                   <span className="muted">{typeCounts.get(t)}</span>
-                </button>
+                </TriChip>
               ))}
             </div>
           </FilterChip>
@@ -262,36 +254,22 @@ export default function DeckView({ deck, onOpen, mobile = false, onAdd, onScopeC
         {markers.length > 0 && (
           <FilterChip
             label="Marqueurs"
-            summary={activeFilter.length === 1
-              ? (activeFilter[0] === "none" ? "Sans marqueur" : markers.find((m) => m.id === activeFilter[0])?.label)
-              : activeFilter.length}
-            active={activeFilter.length > 0}
-            onReset={() => setMarkerFilter([])}
+            summary={triSummary(activeFilter, markerLabel)}
+            active={triActive(activeFilter)}
+            onReset={() => setMarkerFilter(EMPTY_TRI)}
           >
             <div className="filter-options">
               {markers.map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  className={`chip ${activeFilter.includes(m.id) ? "active" : ""}`}
-                  style={{ "--chip": m.color }}
-                  aria-pressed={activeFilter.includes(m.id)}
-                  onClick={() => toggleFilter(m.id)}
-                >
+                <TriChip key={m.id} label={m.label} color={m.color} state={triState(activeFilter, m.id)} onClick={() => cycleMarker(m.id)}>
                   <span className="dot" style={{ background: m.color }} />
                   {m.label}
                   <span className="muted">{known.filter((e) => e.markers?.includes(m.id)).length}</span>
-                </button>
+                </TriChip>
               ))}
-              <button
-                type="button"
-                className={`chip ${activeFilter.includes("none") ? "active" : ""}`}
-                aria-pressed={activeFilter.includes("none")}
-                onClick={() => toggleFilter("none")}
-              >
+              <TriChip label="Sans marqueur" color="var(--muted)" state={triState(activeFilter, "none")} onClick={() => cycleMarker("none")}>
                 <span className="dot empty-dot" />
                 Sans marqueur
-              </button>
+              </TriChip>
             </div>
           </FilterChip>
         )}

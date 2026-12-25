@@ -1,6 +1,7 @@
 import { COLORS, cardColors } from "../lib/cards";
 import FilterChip from "./FilterChip";
 import ManaText from "./ManaText";
+import TriChip from "./TriChip";
 
 const CHOICES = COLORS.concat([["C", "Incolore"]]);
 
@@ -46,15 +47,18 @@ function Icons({ list, sep }) {
 export default function ColorFilterChip({ value, onChange, count }) {
   const { include, exclude, mode } = value;
 
-  // Une couleur est soit cherchée, soit exclue. « Incolore » n'a de sens seul qu'en mode « toutes » / « exactement ».
-  function toggleInclude(c) {
-    let next = include.includes(c) ? include.filter((x) => x !== c) : [...include, c];
-    if (!include.includes(c) && mode !== "any") next = c === "C" ? ["C"] : next.filter((x) => x !== "C");
-    onChange({ ...value, include: next, exclude: exclude.filter((x) => x !== c) });
-  }
-  function toggleExclude(c) {
-    const next = exclude.includes(c) ? exclude.filter((x) => x !== c) : [...exclude, c];
-    onChange({ ...value, exclude: next, include: include.filter((x) => x !== c) });
+  // Trois états par couleur : ignorée -> cherchée -> exclue -> ignorée.
+  // « Incolore » n'a de sens seul qu'en mode « toutes » / « exactement ».
+  function cycle(c) {
+    if (include.includes(c)) {
+      onChange({ ...value, include: include.filter((x) => x !== c), exclude: [...exclude, c] });
+    } else if (exclude.includes(c)) {
+      onChange({ ...value, exclude: exclude.filter((x) => x !== c) });
+    } else {
+      let next = [...include, c];
+      if (mode !== "any") next = c === "C" ? ["C"] : next.filter((x) => x !== "C");
+      onChange({ ...value, include: next });
+    }
   }
   function setMode(m) {
     // En quittant « au moins une », on ne garde pas « incolore » mélangé à des couleurs
@@ -70,25 +74,6 @@ export default function ColorFilterChip({ value, onChange, count }) {
     </>
   );
 
-  const chips = (selected, onToggle, kind) => (
-    <div className="filter-options">
-      {CHOICES.map(([c, label]) => (
-        <button
-          key={c}
-          type="button"
-          className={`chip ${selected.includes(c) ? "active" : ""} ${kind === "exclude" ? "chip-exclude" : ""}`}
-          style={{ "--chip": kind === "exclude" ? "var(--danger)" : "var(--accent)" }}
-          aria-pressed={selected.includes(c)}
-          title={kind === "exclude" ? `Sans ${label.toLowerCase()}` : label}
-          onClick={() => onToggle(c)}
-        >
-          <ManaText text={`{${c}}`} />
-          {count && kind === "include" && <span className="muted">{count(c)}</span>}
-        </button>
-      ))}
-    </div>
-  );
-
   return (
     <FilterChip
       label="Couleur"
@@ -98,15 +83,17 @@ export default function ColorFilterChip({ value, onChange, count }) {
     >
       <div className="color-filter">
         <div className="color-row">
-          <span className="small">Avec</span>
-          {chips(include, toggleInclude, "include")}
+          <div className="filter-options">
+            {CHOICES.map(([c, label]) => (
+              <TriChip key={c} label={label} state={include.includes(c) ? 1 : exclude.includes(c) ? 2 : 0} onClick={() => cycle(c)}>
+                <ManaText text={`{${c}}`} />
+                {count && <span className="muted">{count(c)}</span>}
+              </TriChip>
+            ))}
+          </div>
           <select value={mode} onChange={(e) => setMode(e.target.value)} aria-label="Combinaison des couleurs cherchées">
             {MODES.map(([m, label]) => <option key={m} value={m}>{label}</option>)}
           </select>
-        </div>
-        <div className="color-row">
-          <span className="small">Sans</span>
-          {chips(exclude, toggleExclude, "exclude")}
         </div>
       </div>
     </FilterChip>

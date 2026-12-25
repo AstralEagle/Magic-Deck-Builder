@@ -279,6 +279,9 @@ export default function App() {
           card={viewingToken.card}
           english={viewingToken.english}
           onClose={() => setViewingToken(null)}
+          adder={viewingToken.onAdd && (
+            <CardAdder deck={deck} oracleId={viewingToken.english.oracle_id} onAdd={viewingToken.onAdd} />
+          )}
           extraTabs={[
             { id: "prices", label: "Prix", render: () => <Prices card={viewingToken.english} /> },
           ]}
@@ -304,6 +307,26 @@ function DeckPanel({ deck }) {
         <button type="button" className="ghost danger" onClick={confirmClear} disabled={!hasCards}>Vider le deck</button>
       </div>
     </CollapsiblePanel>
+  );
+}
+
+/** Vue agrandie depuis les extensions : ajout au deck / à la réserve, avec les exemplaires déjà présents. */
+function CardAdder({ deck, oracleId, onAdd }) {
+  const count = (board) => deck.deck.filter((e) => e.oracleId === oracleId && e.board === board).reduce((s, e) => s + e.qty, 0);
+  const main = count("main");
+  const side = count("side");
+  return (
+    <div className="card-adder">
+      <div className="card-adder-buttons">
+        <button type="button" onClick={() => onAdd("main")}>+ Deck</button>
+        <button type="button" className="ghost" onClick={() => onAdd("side")}>+ Réserve</button>
+      </div>
+      <p className="muted small">
+        {main || side
+          ? [main && `${main} dans le deck`, side && `${side} en réserve`].filter(Boolean).join(" · ")
+          : "Pas encore dans le deck"}
+      </p>
+    </div>
   );
 }
 

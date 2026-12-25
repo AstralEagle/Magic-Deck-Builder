@@ -57,6 +57,13 @@ export async function autocomplete(q) {
   return res.ok ? res.body.data : [];
 }
 
+/** Règles officielles (rulings) d'une carte, en anglais : [{ published_at, comment, source }]. */
+export async function fetchRulings(cardId) {
+  const res = await apiFetch(`${API}/cards/${cardId}/rulings`);
+  if (!res.ok) throw new Error(res.body?.details || `Erreur Scryfall (${res.status})`);
+  return res.body.data;
+}
+
 /** Toutes les extensions Scryfall (les plus récentes d'abord). */
 export async function fetchSets() {
   const res = await apiFetch(`${API}/sets`);

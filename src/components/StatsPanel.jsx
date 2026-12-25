@@ -1,4 +1,5 @@
-import { useId, useMemo } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
+import { BRACKETS, GC_CATEGORIES, computeBracket } from "../lib/brackets";
 import { CURVE_MAX, POWER_MAX, computeCreatures, computeLegality, computePrices, computeStats, turnOdds } from "../lib/stats";
 import { localizedName } from "../lib/cards";
 import CollapsiblePanel, { Chevron, useStoredToggle } from "./CollapsiblePanel";
@@ -85,6 +86,61 @@ const VERDICTS = {
 
 const STATUS_LABELS = { not_legal: "non légale", banned: "bannie", restricted: "restreinte (1 max)" };
 
+/** Réglages du bracket, mémorisés par deck dans le navigateur : { target: 1-5 | null, combo: bool }. */
+function useBracketSettings(deckId) {
+  const storageKey = `deckMagic.bracket.${deckId}`;
+  const read = () => {
+    try { return { target: null, combo: false, ...JSON.parse(localStorage.getItem(storageKey)) }; } catch { return { target: null, combo: false }; }
+  };
+  const [value, setValue] = useState(read);
+  useEffect(() => setValue(read()), [storageKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const save = (changes) => {
+    setValue((v) => {
+      const next = { ...v, ...changes };
+      try { localStorage.setItem(storageKey, JSON.stringify(next)); } catch { /* ignore */ }
+      return next;
+    });
+  };
+  return [value, save];
+}
+
+/** Liste de cartes cliquables (ouvre la vue agrandie, navigation dans cette liste). */
+function CardLinks({ list, onOpen, nameOf, extra }) {
+  const keys = list.map((e) => `${e.oracleId}|${e.board}`);
+  return (
+    <ul className="role-cards small">
+      {list.map((e) => (
+        <li key={e.oracleId}>
+          <button type="button" className="link" onClick={() => onOpen?.(e, keys)}>{nameOf(e.oracleId)}</button>
+          {extra?.(e)}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Une ligne de critère : libellé, valeur (limite du bracket visé), cartes concernées dépliables. */
+function BracketRow({ label, count, limit, bad, list, onOpen, nameOf, extra, sub = false }) {
+  const row = (
+    <>
+      <span className={`row-label ${sub ? "bracket-sub" : ""}`}>{label}</span>
+      <span className={`row-value ${bad ? "bracket-bad" : ""}`}>
+        {count}
+        {limit != null && <span className="muted"> / {limit}</span>}
+      </span>
+    </>
+  );
+  if (!list.length) return <li><div className="stat-row bracket-row">{row}</div></li>;
+  return (
+    <li>
+      <details>
+        <summary className="stat-row bracket-row">{row}</summary>
+        <CardLinks list={list} onOpen={onOpen} nameOf={nameOf} extra={extra} />
+      </details>
+    </li>
+  );
+}
+
 export default function StatsPanel({ deck, onOpen }) {
   const { deck: allEntries, cards, displayCard } = deck;
   // Toutes les stats portent sur le deck principal : la réserve est ignorée
@@ -97,6 +153,20 @@ export default function StatsPanel({ deck, onOpen }) {
   const creatures = useMemo(() => computeCreatures(entries, cards), [entries, cards]);
   const prices = useMemo(() => computePrices(entries, cards), [entries, cards]);
   const roles = useMemo(() => computeRoles(entries, cards, deck.roles), [entries, cards, deck.roles]);
+  const [bracketSettings, setBracketSettings] = useBracketSettings(deck.activeId);
+  const bracket = useMemo(
+    () => computeBracket(entries, cards, { declaredCombo: bracketSettings.combo }),
+    [entries, cards, bracketSettings.combo]
+  );
+  const shownName = (oracleId) => localizedName(displayCard(oracleId).card);
+  const target = bracketSettings.target;
+  const targetIssues = target ? bracket.violations(target) : [];
+  const minInfo = BRACKETS[bracket.minimum - 1];
+  // 1 et 2 ont les mêmes critères vérifiables : seuls le thème et la puissance voulue les séparent
+  const minLabel = bracket.minimum <= 2 ? "1–2" : String(bracket.minimum);
+  const minName = bracket.minimum <= 2 ? "Exhibition / Battlecruiser" : minInfo.name;
+  const LIMITS = { gc: [0, 0, 3, 6, null], fast: [0, 0, 0, 3, null], mld: [0, 0, 0, 0, null], turns: [1, 1, 1, null, null] };
+  const limitOf = (k) => (target ? LIMITS[k][target - 1] : null);
 
   return (
     <CollapsiblePanel id="stats" title="Statistiques" className="stats">
@@ -116,6 +186,107 @@ export default function StatsPanel({ deck, onOpen }) {
               <Tile value={num(stats.averageManaValue, 2)} label="coût moyen des sorts (hors terrains)" />
               <Tile value={num(stats.averageManaValueAll, 2)} label="coût moyen du deck (terrains comptés à 0)" />
             </div>
+          </StatSection>
+
+          {/* ---------- Bracket Commander ---------- */}
+          <StatSection id="bracket" title="Bracket Commander" summary={`${minLabel} · ${minName}`}>
+            <div className="bracket-estimate">
+              <span className="bracket-number" aria-hidden="true">{minLabel}</span>
+              <div>
+                <strong>Bracket {minLabel} minimum · {minName}</strong>
+                <p className="small muted">
+                  {bracket.minimum <= 2
+                    ? "Aucun critère restrictif : Exhibition (thème avant tout) ou Battlecruiser selon la puissance voulue."
+                    : minInfo.desc}
+                </p>
+              </div>
+            </div>
+
+            <ul className="bracket-criteria">
+              <BracketRow
+                label="Game Changers"
+                count={bracket.gameChangers.length}
+                limit={limitOf("gc")}
+                bad={limitOf("gc") != null && bracket.gameChangers.length > limitOf("gc")}
+                list={bracket.gameChangers.map((g) => g.entry)}
+                onOpen={onOpen}
+                nameOf={shownName}
+                extra={(e) => (
+                  <span className="muted"> — {GC_CATEGORIES[bracket.gameChangers.find((g) => g.entry === e).category]}</span>
+                )}
+              />
+              <BracketRow
+                label="dont mana rapide"
+                sub
+                count={bracket.fastMana.length}
+                limit={limitOf("fast")}
+                bad={limitOf("fast") != null && bracket.fastMana.length > limitOf("fast")}
+                list={bracket.fastMana.map((g) => g.entry)}
+                onOpen={onOpen}
+                nameOf={shownName}
+              />
+              <BracketRow
+                label="Destruction massive de terrains"
+                count={bracket.mld.length}
+                limit={limitOf("mld")}
+                bad={limitOf("mld") != null && bracket.mld.length > limitOf("mld")}
+                list={bracket.mld}
+                onOpen={onOpen}
+                nameOf={shownName}
+              />
+              <BracketRow
+                label="Tours supplémentaires"
+                count={bracket.extraTurns.length}
+                limit={limitOf("turns")}
+                bad={limitOf("turns") != null && bracket.extraTurns.length > limitOf("turns")}
+                list={bracket.extraTurns}
+                onOpen={onOpen}
+                nameOf={shownName}
+              />
+            </ul>
+
+            <label className="check small bracket-combo">
+              <input type="checkbox" checked={bracketSettings.combo} onChange={(e) => setBracketSettings({ combo: e.target.checked })} />
+              Le deck contient un combo à deux cartes voulu (interdit jusqu'au bracket 3)
+            </label>
+            {bracket.comboPieces.length > 0 && !bracketSettings.combo && (
+              <p className="hint">
+                Pièce{bracket.comboPieces.length > 1 ? "s" : ""} de combo connue{bracket.comboPieces.length > 1 ? "s" : ""} :{" "}
+                {bracket.comboPieces.map((g) => shownName(g.entry.oracleId)).join(", ")}. Cochez la case si le deck vise ce combo.
+              </p>
+            )}
+
+            <div className="bracket-target">
+              <span className="small muted">Bracket visé :</span>
+              <div className="segmented" role="group" aria-label="Bracket visé">
+                {[null, 1, 2, 3, 4, 5].map((n) => (
+                  <button
+                    key={n ?? "none"}
+                    type="button"
+                    className={target === n ? "active" : ""}
+                    aria-pressed={target === n}
+                    title={n ? `${n} · ${BRACKETS[n - 1].name}` : "Aucun bracket visé"}
+                    onClick={() => setBracketSettings({ target: n })}
+                  >
+                    {n ?? "—"}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {target && (
+              <p className={`verdict ${targetIssues.length ? "warn" : "good"}`}>
+                <span aria-hidden="true">{targetIssues.length ? "▲" : "✓"}</span>{" "}
+                {targetIssues.length
+                  ? `Au-dessus du bracket ${target} (${BRACKETS[target - 1].name}) : ${targetIssues.join(", ")}.`
+                  : `Compatible avec le bracket ${target} (${BRACKETS[target - 1].name}).`}
+              </p>
+            )}
+
+            <p className="hint">
+              Critères officiels du 14 décembre 2026 (version bêta), sur le deck principal. Destruction de terrains et tours
+              supplémentaires sont détectés d'après le texte des cartes. Non évalués : la durée de partie visée et les
+              combos à deux cartes (à cocher). Le bracket reste une attente à discuter avant la partie.
+            </p>
           </StatSection>
 
           {/* ---------- Courbe de mana ---------- */}

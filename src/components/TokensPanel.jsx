@@ -17,6 +17,42 @@ function tokenParts(card) {
   );
 }
 
+const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+/**
+ * Planche d'impression : images à la taille réelle d'une carte (63 × 88 mm), 9 par page A4.
+ * Ouverte dans une nouvelle fenêtre ; l'impression se lance une fois les images chargées
+ * (« Enregistrer en PDF » dans la boîte d'impression pour exporter).
+ */
+function printSheet(images, title) {
+  const win = window.open("", "_blank");
+  if (!win) return false;
+  const pages = [];
+  for (let i = 0; i < images.length; i += 9) pages.push(images.slice(i, i + 9));
+  win.document.write(`<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
+<style>
+  @page { size: A4; margin: 8mm; }
+  body { margin: 0; font-family: system-ui, sans-serif; background: #ddd; }
+  .bar { position: sticky; top: 0; display: flex; gap: 12px; align-items: center; padding: 10px 14px; background: #222; color: #eee; font-size: 14px; }
+  .bar button { font: inherit; padding: 6px 14px; cursor: pointer; }
+  .page { display: grid; grid-template-columns: repeat(3, 63mm); grid-auto-rows: 88mm; gap: 1mm; justify-content: center; align-content: start; width: 194mm; margin: 10mm auto; padding: 0; background: #fff; break-after: page; }
+  .page:last-child { break-after: auto; }
+  .page img { width: 63mm; height: 88mm; object-fit: cover; display: block; border-radius: 3mm; }
+  @media print {
+    body { background: none; }
+    .bar { display: none; }
+    .page { margin: 0 auto; }
+  }
+</style></head><body>
+<div class="bar">${images.length} jeton${images.length > 1 ? "s" : ""} · taille réelle (63 × 88 mm), 9 par page A4 <button onclick="print()">Imprimer / PDF</button></div>
+${pages.map((p) => `<div class="page">${p.map(({ src, alt }) => `<img src="${escapeHtml(src)}" alt="${escapeHtml(alt)}">`).join("")}</div>`).join("\n")}
+<script>window.addEventListener("load", () => setTimeout(() => print(), 300));</script>
+</body></html>`);
+  win.document.close();
+  return true;
+}
+
 function stats(token) {
   if (token.power != null) return `${token.power}/${token.toughness}`;
   if (token.loyalty != null) return `Loyauté ${token.loyalty}`;
@@ -24,8 +60,10 @@ function stats(token) {
 }
 
 export default function TokensPanel({ deck, onOpen, onOpenToken }) {
-  const { deck: entries, cards, displayCard, lang } = deck;
+  const { deck: entries, cards, displayCard, lang, activeName, setStatus } = deck;
   const [withSide, setWithSide] = useState(false);
+  const [exporting, setExporting] = useState(false); // zone « Imprimer / exporter » ouverte
+  const [copies, setCopies] = useState({}); // clé du jeton -> nombre d'exemplaires (1 par défaut)
   const [, setVersion] = useState(0); // force le rendu après chargement du cache
   const [error, setError] = useState(null);
 
@@ -117,12 +155,61 @@ export default function TokensPanel({ deck, onOpen, onOpenToken }) {
     return c ? localizedName(c) : "…";
   };
 
+  /* ----- Impression / export ----- */
+  const copiesOf = (t) => copies[t.key] ?? 1;
+  const setCopiesOf = (t, n) => setCopies((c) => ({ ...c, [t.key]: Math.max(0, Math.min(99, n || 0)) }));
+  const printable = sorted.filter((t) => t.card && copiesOf(t) > 0);
+  const totalCopies = printable.reduce((s, t) => s + copiesOf(t), 0);
+
+  function print() {
+    // Chaque face d'un jeton recto verso est imprimée comme une carte
+    const images = printable.flatMap((t) => {
+      const faces = faceImages(shown(t), "png").filter(Boolean);
+      return Array.from({ length: copiesOf(t) }, () => faces.map((src) => ({ src, alt: tokenName(t) }))).flat();
+    });
+    if (!printSheet(images, `Jetons - ${activeName || "deck"}`)) {
+      setStatus?.({ type: "err", text: "Fenêtre bloquée : autorisez les pop-ups pour imprimer les jetons." });
+    }
+  }
+
+  async function copyList() {
+    // Noms anglais : la liste est réimportable dans les autres sites (Moxfield, Archidekt…)
+    const text = printable.map((t) => `${copiesOf(t)} ${t.card.name}`).join("\n");
+    try {
+      await navigator.clipboard.writeText(text);
+      setStatus?.({ type: "ok", text: `Liste de ${printable.length} jeton${printable.length > 1 ? "s" : ""} copiée.` });
+    } catch {
+      setStatus?.({ type: "err", text: "Copie impossible dans ce navigateur." });
+    }
+  }
+
   return (
     <CollapsiblePanel id="tokens" title={`Jetons${tokens.length ? ` (${tokens.length})` : ""}`} className="tokens">
-      <label className="check small">
-        <input type="checkbox" checked={withSide} onChange={(e) => setWithSide(e.target.checked)} />
-        Inclure la réserve
-      </label>
+      <div className="tokens-head">
+        <label className="check small">
+          <input type="checkbox" checked={withSide} onChange={(e) => setWithSide(e.target.checked)} />
+          Inclure la réserve
+        </label>
+        {tokens.length > 0 && (
+          <button type="button" className={`ghost ${exporting ? "active" : ""}`} aria-pressed={exporting} onClick={() => setExporting((x) => !x)}>
+            {exporting ? "Fermer" : "Imprimer / exporter"}
+          </button>
+        )}
+      </div>
+
+      {exporting && tokens.length > 0 && (
+        <div className="tokens-export">
+          <p className="hint">
+            Choisissez le nombre d'exemplaires de chaque jeton (0 pour l'ignorer). L'impression se fait
+            à la taille réelle des cartes, 9 par page A4 ; choisissez « Enregistrer en PDF » comme
+            imprimante pour obtenir un fichier.
+          </p>
+          <div className="export-actions">
+            <button type="button" onClick={print} disabled={!totalCopies}>Imprimer ({totalCopies})</button>
+            <button type="button" className="ghost" onClick={copyList} disabled={!totalCopies}>Copier la liste</button>
+          </div>
+        </div>
+      )}
 
       {error && <p className="error small">{error}</p>}
       {translating && <p className="muted small">Traduction des jetons…</p>}
@@ -170,6 +257,23 @@ export default function TokensPanel({ deck, onOpen, onOpenToken }) {
                     ))}
                   </div>
                 </div>
+                {exporting && (
+                  <div className="token-copies" role="group" aria-label={`Exemplaires de ${tokenName(t)} à imprimer`} title="Exemplaires à imprimer">
+                    <button type="button" className="ghost" disabled={!t.card || copiesOf(t) <= 0}
+                      onClick={() => setCopiesOf(t, copiesOf(t) - 1)} aria-label="Un de moins">−</button>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={copiesOf(t)}
+                      disabled={!t.card}
+                      onChange={(ev) => setCopiesOf(t, parseInt(ev.target.value.replace(/\D/g, ""), 10))}
+                      onFocus={(ev) => ev.target.select()}
+                      aria-label="Nombre d'exemplaires"
+                    />
+                    <button type="button" className="ghost" disabled={!t.card || copiesOf(t) >= 99}
+                      onClick={() => setCopiesOf(t, copiesOf(t) + 1)} aria-label="Un de plus">+</button>
+                  </div>
+                )}
               </li>
             );
           })}

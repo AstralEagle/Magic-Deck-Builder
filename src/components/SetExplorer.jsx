@@ -9,6 +9,8 @@ import CreatureTypeChip, { countCreatureTypes, matchesCreatureTypes } from "./Cr
 import FilterChip from "./FilterChip";
 import NumFilter, { EMPTY_NUM, numSummary, numTarget } from "./NumFilter";
 import Sheet from "./Sheet";
+import TriChip from "./TriChip";
+import { EMPTY_TRI, cycleTri, matchesTri, triActive, triKeep, triState, triSummary } from "../lib/triFilter";
 
 // Extensions sans intérêt pour construire un deck
 const HIDDEN_SET_TYPES = new Set(["token", "memorabilia", "art_series", "minigame", "promo", "vanguard"]);
@@ -59,13 +61,13 @@ export default function SetExplorer({ deck, onPreview, mobile = false }) {
 
   const [hideOwned, setHideOwned] = useState(true);
   const [search, setSearch] = useState("");
-  const [typeFilter, setTypeFilter] = useState([]);
+  const [typeFilter, setTypeFilter] = useState(EMPTY_TRI);
   const [colorFilter, setColorFilter] = useState(EMPTY_COLORS);
-  const [rarityFilter, setRarityFilter] = useState([]);
+  const [rarityFilter, setRarityFilter] = useState(EMPTY_TRI);
   const [cmcFilter, setCmcFilter] = useState(EMPTY_NUM);
   const [powerFilter, setPowerFilter] = useState(EMPTY_NUM);
   const [toughFilter, setToughFilter] = useState(EMPTY_NUM);
-  const [creatureFilter, setCreatureFilter] = useState([]); // types de créature
+  const [creatureFilter, setCreatureFilter] = useState(EMPTY_TRI); // types de créature
   const [sort, setSort] = useState("set");
   const [sheet, setSheet] = useState(false); // mobile : pop-up des filtres
   const pickerRef = useRef(null);
@@ -159,8 +161,9 @@ export default function SetExplorer({ deck, onPreview, mobile = false }) {
   const typeCounts = new Map();
   for (const i of pool) for (const t of cardTypes(i.english)) typeCounts.set(t, (typeCounts.get(t) || 0) + 1);
   const poolTypes = TYPE_ORDER.map(([, fr]) => fr).concat("Autres").filter((t) => typeCounts.has(t));
-  const activeTypes = typeFilter.filter((t) => typeCounts.has(t));
-  const toggle = (setter) => (v) => setter((f) => (f.includes(v) ? f.filter((x) => x !== v) : [...f, v]));
+  const activeTypes = triKeep(typeFilter, (t) => typeCounts.has(t));
+  const cycle = (setter) => (v) => setter((f) => cycleTri(f, v));
+  const rarityLabel = (r) => RARITIES.find(([x]) => x === r)?.[1];
 
   const cmcTarget = numTarget(cmcFilter);
   const powerTarget = numTarget(powerFilter);
@@ -168,15 +171,15 @@ export default function SetExplorer({ deck, onPreview, mobile = false }) {
   const hasCreatures = typeCounts.has("Créatures");
   const ptActive = hasCreatures && (powerTarget != null || toughTarget != null);
   const creatureTypeList = countCreatureTypes(pool.map((i) => ({ card: i.english, qty: 1 })));
-  const activeCreatures = creatureFilter.filter((t) => creatureTypeList.some(([x]) => x === t));
+  const activeCreatures = triKeep(creatureFilter, (t) => creatureTypeList.some(([x]) => x === t));
   const query = norm(search);
 
   const matches = (i) => {
     const c = i.english;
-    if (activeTypes.length && !cardTypes(c).some((t) => activeTypes.includes(t))) return false;
+    if (!matchesTri(cardTypes(c), activeTypes)) return false;
     if (!matchesCreatureTypes(c, activeCreatures)) return false;
     if (!matchesColorFilter(c, colorFilter)) return false;
-    if (rarityFilter.length && !rarityFilter.includes(c.rarity)) return false;
+    if (!matchesTri([c.rarity], rarityFilter)) return false;
     if (cmcTarget != null && !compareNum(c.cmc ?? 0, cmcFilter.op, cmcTarget)) return false;
     if (ptActive) {
       if (powerTarget != null && !compareNum(cardStat(c, "power"), powerFilter.op, powerTarget)) return false;
@@ -186,14 +189,14 @@ export default function SetExplorer({ deck, onPreview, mobile = false }) {
   };
   const visible = pool.filter(matches);
 
-  const chipFiltering = Boolean(activeTypes.length || colorFilterActive(colorFilter) || rarityFilter.length || cmcTarget != null || ptActive || activeCreatures.length);
+  const chipFiltering = Boolean(triActive(activeTypes) || colorFilterActive(colorFilter) || triActive(rarityFilter) || cmcTarget != null || ptActive || triActive(activeCreatures));
   const filtering = Boolean(query || chipFiltering);
-  const activeCount = [query, activeTypes.length, colorFilterActive(colorFilter), rarityFilter.length, cmcTarget != null, ptActive, activeCreatures.length].filter(Boolean).length;
+  const activeCount = [query, triActive(activeTypes), colorFilterActive(colorFilter), triActive(rarityFilter), cmcTarget != null, ptActive, triActive(activeCreatures)].filter(Boolean).length;
   const resetFilters = () => {
-    setCreatureFilter([]);
-    setTypeFilter([]);
+    setCreatureFilter(EMPTY_TRI);
+    setTypeFilter(EMPTY_TRI);
     setColorFilter(EMPTY_COLORS);
-    setRarityFilter([]);
+    setRarityFilter(EMPTY_TRI);
     setCmcFilter(EMPTY_NUM);
     setPowerFilter(EMPTY_NUM);
     setToughFilter(EMPTY_NUM);
@@ -302,16 +305,15 @@ export default function SetExplorer({ deck, onPreview, mobile = false }) {
       {poolTypes.length > 1 && (
         <FilterChip
           label="Type"
-          summary={activeTypes.length === 1 ? activeTypes[0] : activeTypes.length}
-          active={activeTypes.length > 0}
-          onReset={() => setTypeFilter([])}
+          summary={triSummary(activeTypes)}
+          active={triActive(activeTypes)}
+          onReset={() => setTypeFilter(EMPTY_TRI)}
         >
           <div className="filter-options">
             {poolTypes.map((t) => (
-              <button key={t} type="button" className={`chip ${activeTypes.includes(t) ? "active" : ""}`}
-                style={{ "--chip": "var(--accent)" }} aria-pressed={activeTypes.includes(t)} onClick={() => toggle(setTypeFilter)(t)}>
+              <TriChip key={t} label={t} state={triState(activeTypes, t)} onClick={() => cycle(setTypeFilter)(t)}>
                 {t}<span className="muted">{typeCounts.get(t)}</span>
-              </button>
+              </TriChip>
             ))}
           </div>
         </FilterChip>
@@ -321,17 +323,16 @@ export default function SetExplorer({ deck, onPreview, mobile = false }) {
 
       <FilterChip
         label="Rareté"
-        summary={rarityFilter.length === 1 ? RARITIES.find(([r]) => r === rarityFilter[0])?.[1] : rarityFilter.length}
-        active={rarityFilter.length > 0}
-        onReset={() => setRarityFilter([])}
+        summary={triSummary(rarityFilter, rarityLabel)}
+        active={triActive(rarityFilter)}
+        onReset={() => setRarityFilter(EMPTY_TRI)}
       >
         <div className="filter-options">
           {RARITIES.map(([r, label]) => (
-            <button key={r} type="button" className={`chip ${rarityFilter.includes(r) ? "active" : ""}`}
-              style={{ "--chip": "var(--accent)" }} aria-pressed={rarityFilter.includes(r)} onClick={() => toggle(setRarityFilter)(r)}>
+            <TriChip key={r} label={label} state={triState(rarityFilter, r)} onClick={() => cycle(setRarityFilter)(r)}>
               <span className={`rarity-dot ${r}`} />{label}
               <span className="muted">{pool.filter((i) => i.english.rarity === r).length}</span>
-            </button>
+            </TriChip>
           ))}
         </div>
       </FilterChip>
@@ -470,7 +471,7 @@ function ExplorerTile({ item, owned, onPreview, onAdd }) {
   return (
     <div className="card">
       <div className="card-media">
-        <button type="button" className="card-open" onClick={() => onPreview({ card: item.display, english: item.english })} title={name}>
+        <button type="button" className="card-open" onClick={() => onPreview({ card: item.display, english: item.english, onAdd: (board) => onAdd([item], board) })} title={name}>
           {img
             ? <img className="card-img" loading="lazy" src={img} alt={name} />
             : <div className="card-img card-placeholder">{name}</div>}

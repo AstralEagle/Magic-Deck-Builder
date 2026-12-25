@@ -3,6 +3,8 @@ import { faceImages, localizedName } from "../lib/cards";
 import { MarkerToggles } from "./Markers";
 import ManaText from "./ManaText";
 import Tabs from "./Tabs";
+import Artworks from "./Artworks";
+import CardInfo, { isGameChanger } from "./CardInfo";
 
 /**
  * Vue agrandie d'une carte : image à gauche ; à droite le nom (traduit + anglais)
@@ -15,8 +17,9 @@ import Tabs from "./Tabs";
  * nav : { index, total, onPrev, onNext } pour passer d'une carte à l'autre sans fermer
  *   (boutons, flèches du clavier, glissement du doigt sur l'image).
  */
-/* roles : contenu de la ligne « Rôles » (sous les marqueurs), pour une carte du deck. */
-export default function CardViewer({ card, english, entry, markers, onToggleMarker, onMove, onClose, extraTabs = [], quickMarkers = [], nav = null, roles = null }) {
+/* roles : contenu de la ligne « Rôles » (sous les marqueurs), pour une carte du deck.
+ * adder : boutons d'ajout au deck / à la réserve, pour une carte hors deck (vue Extensions). */
+export default function CardViewer({ card, english, entry, markers, onToggleMarker, onMove, onClose, extraTabs = [], quickMarkers = [], nav = null, roles = null, adder = null }) {
   const ref = useRef(null);
   const [faceIndex, setFaceIndex] = useState(0);
   const [tab, setTab] = useState("details"); // chaque ouverture commence sur « Détails » ; gardé en naviguant
@@ -27,8 +30,11 @@ export default function CardViewer({ card, english, entry, markers, onToggleMark
     if (!dialog.open) dialog.showModal();
   }, []);
 
-  // Nouvelle carte (navigation) : on revient sur la face avant
-  useEffect(() => setFaceIndex(0), [card.id]);
+  // Illustration choisie dans l'onglet « Illustrations » (aperçu seulement, le deck ne change pas)
+  const [artCard, setArtCard] = useState(null);
+
+  // Nouvelle carte (navigation) : on revient sur la face avant et sur l'illustration du deck
+  useEffect(() => { setFaceIndex(0); setArtCard(null); }, [card.id]);
 
   const canPrev = nav && nav.index > 0;
   const canNext = nav && nav.index < nav.total - 1;
@@ -60,7 +66,8 @@ export default function CardViewer({ card, english, entry, markers, onToggleMark
     if (dx > 0 && canPrev) nav.onPrev();
   };
 
-  const images = faceImages(card, "large");
+  const shownCard = artCard || card;
+  const images = faceImages(shownCard, "large");
   const faces = card.card_faces && !card.image_uris ? card.card_faces : null;
   const face = faces ? faces[Math.min(faceIndex, faces.length - 1)] : card;
   const title = faces ? face.printed_name || face.name : localizedName(card);
@@ -78,6 +85,7 @@ export default function CardViewer({ card, english, entry, markers, onToggleMark
           <p className="muted">
             {card.set_name} ({card.set.toUpperCase()}) · {card.lang.toUpperCase()}
           </p>
+          {adder}
           {/* Pas d'emplacement ni de marqueurs pour une carte hors deck (ex. jeton) */}
           {entry && (
             <>
@@ -92,6 +100,19 @@ export default function CardViewer({ card, english, entry, markers, onToggleMark
             </>
           )}
         </div>
+      ),
+    },
+    { id: "info", label: "Infos", render: () => <CardInfo card={shownCard} english={english} /> },
+    {
+      id: "artworks",
+      label: "Illustrations",
+      render: () => (
+        <Artworks
+          english={english}
+          current={shownCard}
+          base={card}
+          onPick={(c) => { setArtCard(c); setFaceIndex(0); }}
+        />
       ),
     },
     ...extraTabs,
@@ -141,7 +162,14 @@ export default function CardViewer({ card, english, entry, markers, onToggleMark
         </div>
         <div className="viewer-info">
           <header className="viewer-head">
-            <h3>{title} <span className="preview-cost"><ManaText text={face.mana_cost || card.mana_cost} /></span></h3>
+            <h3>
+              {title} <span className="preview-cost"><ManaText text={face.mana_cost || card.mana_cost} /></span>
+              {isGameChanger(english) && (
+                <span className="info-badge gc" title="Game Changer : carte très puissante, limitée selon le niveau de la partie en Commander">
+                  Game Changer
+                </span>
+              )}
+            </h3>
             {card.lang !== "en" && <p className="muted">{englishTitle}</p>}
           </header>
 
@@ -160,7 +188,7 @@ export default function CardViewer({ card, english, entry, markers, onToggleMark
                 Retourner
               </button>
             )}
-            <a href={card.scryfall_uri} target="_blank" rel="noopener noreferrer">Voir sur Scryfall</a>
+            <a href={shownCard.scryfall_uri} target="_blank" rel="noopener noreferrer">Voir sur Scryfall</a>
             <button type="button" onClick={() => ref.current.close()}>Fermer</button>
           </div>
         </div>
